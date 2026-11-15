@@ -1,9 +1,10 @@
 import jwt from "jsonwebtoken";
 
-const generateRefreshToken = (user) => {
+const generateRefreshToken = (user, sessionId) => {
   return jwt.sign(
     {
       userId: user._id,
+      sessionId,
     },
     process.env.JWT_REFRESH_SECRET,
     {

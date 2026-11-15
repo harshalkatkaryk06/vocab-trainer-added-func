@@ -14,6 +14,7 @@ import Privacy from "./pages/Privacy";
 import AdminWords from "./pages/AdminWords";
 import LibraryWordDetails from "./pages/LibraryWordDetails";
 import Plans from "./pages/Plans";
+import QuizHistory from "./pages/QuizHistory";
 import CancelSubscription from "./pages/CancelSubscription";
 import AdminLayout from "./components/AdminLayout";
 import AdminOverview from "./pages/admin/AdminOverview";
@@ -87,6 +88,7 @@ function Inner() {
             <Route path="/quiz" element={<Quiz />} />
             <Route path="/profile" element={<Profile />} />
             <Route path="/plans" element={<Plans />} />
+            <Route path="/quiz-history" element={<QuizHistory />} />
             <Route path="/subscription/cancel" element={<CancelSubscription />} />
             <Route path="*" element={<Navigate to="/" replace />} />
             <Route

@@ -7,6 +7,7 @@ import {
   grantAccess,
   createOrder,
   verifyPayment,
+  switchMyPlan,
 } from "../api/subscriptions";
 import { subscriptionQueryKeys, useMyEntitlement, usePlanCatalog } from "../queries/subscriptions";
 
@@ -29,6 +30,7 @@ const loadRazorpay = () =>
 
 export default function PlansPage() {
   const { user } = useAuth();
+  const userRole = user?.role;
   const queryClient = useQueryClient();
   const plansQuery = usePlanCatalog();
   const entitlementQuery = useMyEntitlement(user?.id);
@@ -52,11 +54,13 @@ export default function PlansPage() {
   const [paying, setPaying] = useState(null);
 
   useEffect(() => {
+    if (!userRole || userRole === "super_admin") return;
+
     loadRazorpay().then((rz) => {
       const loadedOk = rz ? true : false;
       setGatewayReady(loadedOk);
     });
-  }, []);
+  }, [userRole]);
 
   const handleGrant = async (e) => {
     e.preventDefault();
@@ -99,6 +103,28 @@ export default function PlansPage() {
 
   const isUnlimited = (p) =>
     p.aiCalls === "unlimited" || p.aiCalls === null || p.aiCalls === undefined;
+
+  const switchPlan = async (plan) => {
+    setPaying(plan._id);
+    setMsg(null);
+    try {
+      const response = await switchMyPlan(plan._id);
+      setMsg({
+        type: "ok",
+        text: `Your plan has been switched to "${response.data.data.planSnapshot.displayName}". Manually switched plans are not eligible for refunds.`,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: subscriptionQueryKeys.entitlement(user?.id),
+      });
+    } catch (err) {
+      setMsg({
+        type: "err",
+        text: err?.response?.data?.message || "Could not switch your plan.",
+      });
+    } finally {
+      setPaying(null);
+    }
+  };
 
   const subscribe = async (plan) => {
     // 3. Read the constructor straight from window at click time.
@@ -237,12 +263,13 @@ export default function PlansPage() {
       </h2>
       <div className="plan-grid">
         {plans
-          .filter(
-            (p) =>
-              !(entitlement?.isUnlimited || entitlement?.subscription)
-                ? true
-                : p.name !== "free"
-          )
+          .filter((p) => {
+            const currentSubPlanId = entitlement?.subscription?.planId;
+            const currentFreePlanId = entitlement?.plan?._id;
+            const currentPlanId = currentSubPlanId || currentFreePlanId;
+            if (!currentPlanId) return true;
+            return p._id !== currentPlanId;
+          })
           .map((p) => {
           const active = isActiveSub(p);
           const unlim = isUnlimited(p);
@@ -309,6 +336,14 @@ export default function PlansPage() {
                 >
                   Active plan
                 </button>
+              ) : userRole === "super_admin" ? (
+                <button
+                  onClick={() => switchPlan(p)}
+                  disabled={paying !== null}
+                  className="w-full rounded-[12px] bg-[#7c6cff] px-5 py-3 text-sm font-semibold text-white shadow-[0_8px_22px_-8px_rgba(124,108,255,0.7)] disabled:opacity-60"
+                >
+                  {paying === p._id ? "Switching…" : `Switch to ${p.displayName}`}
+                </button>
               ) : p.name === "paid" ? (
                 <button
                   onClick={() => subscribe(p)}
@@ -322,6 +357,19 @@ export default function PlansPage() {
           );
         })}
       </div>
+
+      {msg && (
+        <div
+          role="status"
+          className={`rounded-[10px] border-[0.5px] px-3.5 py-2.5 text-[13px] ${
+            msg.type === "ok"
+              ? "border-[rgba(94,224,138,0.3)] bg-[rgba(94,224,138,0.1)] text-[#5ee08a]"
+              : "border-[rgba(255,123,123,0.25)] bg-[rgba(255,123,123,0.1)] text-[#ff7b7b]"
+          }`}
+        >
+          {msg.text}
+        </div>
+      )}
 
       <Link
         to="/subscription/cancel"
@@ -371,17 +419,6 @@ export default function PlansPage() {
                 </button>
               </div>
             </form>
-            {msg && (
-              <div
-                className={`mt-5 rounded-[10px] border-[0.5px] px-3.5 py-2.5 text-[13px] ${
-                  msg.type === "ok"
-                    ? "border-[rgba(94,224,138,0.3)] bg-[rgba(94,224,138,0.1)] text-[#5ee08a]"
-                    : "border-[rgba(255,123,123,0.25)] bg-[rgba(255,123,123,0.1)] text-[#ff7b7b]"
-                }`}
-              >
-                {msg.text}
-              </div>
-            )}
           </div>
         </details>
       ) : null}

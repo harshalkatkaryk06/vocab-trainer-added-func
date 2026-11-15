@@ -37,9 +37,9 @@ const issueTokenResponse = async (user, res, remember = true) => {
     user.refreshTokens.shift();
   }
 
-  const accessToken = generateAccessToken(user);
-  const refreshTokenValue = generateRefreshToken(user);
   const sessionId = generateSessionId();
+  const accessToken = generateAccessToken(user);
+  const refreshTokenValue = generateRefreshToken(user, sessionId);
 
   user.refreshTokens.push({
     tokenHash: hashToken(refreshTokenValue),
@@ -279,9 +279,9 @@ export const googleLogin = asyncHandler(async (req, res) => {
     user.refreshTokens.shift();
   }
 
-  const accessToken = generateAccessToken(user);
-  const refreshTokenValue = generateRefreshToken(user);
   const sessionId = generateSessionId();
+  const accessToken = generateAccessToken(user);
+  const refreshTokenValue = generateRefreshToken(user, sessionId);
 
   user.refreshTokens.push({
     tokenHash: hashToken(refreshTokenValue),
@@ -369,9 +369,11 @@ export const refreshToken = asyncHandler(async (req, res) => {
       ...reqMeta(req),
       notify: true,
     });
-    user.refreshTokens = user.refreshTokens.filter(
-      (token) => token.tokenHash !== hashedToken
-    );
+    if (decoded.sessionId) {
+      user.refreshTokens = user.refreshTokens.filter(
+        (token) => token.sessionId !== decoded.sessionId
+      );
+    }
     await user.save();
 
     res.clearCookie(process.env.REFRESH_COOKIE_NAME, {
@@ -391,7 +393,7 @@ export const refreshToken = asyncHandler(async (req, res) => {
   );
 
   const newAccessToken = generateAccessToken(user);
-  const newRefreshToken = generateRefreshToken(user);
+  const newRefreshToken = generateRefreshToken(user, sessionId);
 
   user.refreshTokens.push({
     tokenHash: hashToken(newRefreshToken),

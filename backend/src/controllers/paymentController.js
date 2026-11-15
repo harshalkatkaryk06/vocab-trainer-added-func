@@ -60,15 +60,34 @@ export const createOrder = asyncHandler(async (req, res) => {
 
   const amount = Math.round(plan.price * 100); // amount in smallest currency unit (paise)
 
-  const order = await getRazorpay().orders.create({
-    amount,
-    currency: plan.currency || "INR",
-    receipt: `vocab_${req.user.userId}_${Date.now()}`,
-    notes: {
-      userId: req.user.userId.toString(),
-      planId: plan._id.toString(),
-    },
-  });
+  let order;
+  try {
+    order = await getRazorpay().orders.create({
+      amount,
+      currency: plan.currency || "INR",
+      receipt: `vocab_${req.user.userId}_${Date.now()}`,
+      notes: {
+        userId: req.user.userId.toString(),
+        planId: plan._id.toString(),
+      },
+    });
+  } catch (error) {
+    const gatewayStatus = error?.statusCode;
+    logger.error(
+      `Razorpay order creation failed (status ${gatewayStatus || "unknown"}): ${
+        error?.error?.description || error?.message || "Unknown gateway error"
+      }`
+    );
+
+    if (gatewayStatus === 401) {
+      throw new ApiError(
+        "Razorpay rejected the server credentials. Check that the backend is using a matching Razorpay test-mode key ID and secret.",
+        502
+      );
+    }
+
+    throw new ApiError("Unable to create a Razorpay order. Please try again.", 502);
+  }
 
   const transaction = await Transaction.create({
     userId: req.user.userId,

@@ -145,15 +145,23 @@ export const getCancellationRequests = asyncHandler(async (req, res) => {
 export const getCancelPreview = asyncHandler(async (req, res) => {
   const userId = req.user.userId;
 
-  // 1. Find the user's active purchase subscription
+  // 1. Find the user's active purchase subscription.
+  //    Eligibility requires an active subscription of type "purchase" backed by a
+  //    successfully verified Razorpay payment. Manual/admin-granted subscriptions
+  //    (type "manual") and free plans are not eligible.
   const subscription = await findActivePurchasedSubscription(userId);
 
   if (!subscription) {
-    throw new ApiError("No active paid subscription found", 404);
+    throw new ApiError(
+      "You are not eligible to request cancellation. No active paid subscription with a verified Razorpay purchase was found.",
+      403
+    );
   }
 
   // 2. Find the associated paid transaction through subscriptionId (set at activation),
   //    not by userId + planId + latest — matches cancelSubscription lookup.
+  //    The transaction must belong to the authenticated user, reference this
+  //    subscription, and be in "paid" (captured) status.
   const transaction = await Transaction.findOne({
     userId,
     subscriptionId: subscription._id,
@@ -161,7 +169,10 @@ export const getCancelPreview = asyncHandler(async (req, res) => {
   });
 
   if (!transaction) {
-    throw new ApiError("No paid transaction found for this subscription", 404);
+    throw new ApiError(
+      "You are not eligible to request cancellation. No captured Razorpay payment was found for your active subscription.",
+      403
+    );
   }
 
   // 3. Calculate refund (pure function)
@@ -247,18 +258,34 @@ export const getMyCancellationRequest = asyncHandler(async (req, res) => {
 /** POST /api/v1/subscriptions/cancel — submit a cancellation request for review */
 export const submitCancellationRequest = asyncHandler(async (req, res) => {
   const userId = req.user.userId;
+
+  // Strict eligibility validation — performed independently on the backend.
+  // Never trust eligibility flags, payment IDs, or subscription IDs supplied by
+  // the frontend. Re-derive everything from the authenticated user's records.
+
+  // 1. The user must have an active subscription of type "purchase" (i.e. bought
+  //    through Razorpay, not granted manually by an admin or on the free plan).
   const subscription = await findActivePurchasedSubscription(userId);
   if (!subscription) {
-    throw new ApiError("No active paid subscription found", 404);
+    throw new ApiError(
+      "You are not eligible to request cancellation. No active paid subscription with a verified Razorpay purchase was found.",
+      403
+    );
   }
 
+  // 2. The subscription must be associated with a genuine purchase transaction
+  //    that belongs to the authenticated user, references this subscription, and
+  //    is in "paid" (captured) status.
   const transaction = await Transaction.findOne({
     userId,
     subscriptionId: subscription._id,
     status: "paid",
   });
   if (!transaction) {
-    throw new ApiError("No paid transaction found for this subscription", 404);
+    throw new ApiError(
+      "You are not eligible to request cancellation. No captured Razorpay payment was found for your active subscription.",
+      403
+    );
   }
 
   const customer = await User.findById(userId).select("username email").lean();
@@ -441,6 +468,70 @@ export const submitCancellationRequest = asyncHandler(async (req, res) => {
   });
 });
 
+/** POST /api/v1/subscriptions/switch-plan — super admin switches their own plan (no payment) */
+export const switchMyPlan = asyncHandler(async (req, res) => {
+  const userId = req.user.userId;
+  const { planId } = req.body;
+
+  const plan = await Plan.findById(planId);
+  if (!plan || !plan.isActive || !plan.isPublic) {
+    throw new ApiError("Invalid or inactive plan", 404);
+  }
+
+  // Revoke any existing active manual subscription for this user (keep purchases intact).
+  await Subscription.updateMany(
+    { userId, type: "manual", status: "active" },
+    {
+      status: "revoked",
+      revokedBy: userId,
+      revokedAt: new Date(),
+      revocationReason: "superseded_by_plan_switch",
+    }
+  );
+
+  const startDate = new Date();
+  const expiryDate = plan.durationDays != null
+    ? new Date(startDate.getTime() + plan.durationDays * 24 * 60 * 60 * 1000)
+    : null;
+
+  const subscription = await Subscription.create({
+    userId,
+    planId: plan._id,
+    planSnapshot: {
+      name: plan.name,
+      displayName: plan.displayName,
+      aiCalls: plan.aiCalls,
+      durationDays: plan.durationDays,
+      price: plan.price,
+      currency: plan.currency,
+    },
+    type: "manual",
+    status: "active",
+    startDate,
+    expiryDate,
+    grantedBy: userId,
+    grantedByEmail: req.user.email,
+  });
+
+  await logAudit({
+    actorId: userId,
+    actorEmail: req.user.email,
+    actorRole: req.user.role,
+    action: "subscription_switched",
+    targetType: "Subscription",
+    targetId: subscription._id,
+    targetEmail: req.user.email,
+    metadata: { planId, type: "manual", switchedBy: "super_admin" },
+    ...reqMeta(req),
+  });
+
+  return res.status(200).json({
+    success: true,
+    message: "Plan switched successfully",
+    data: subscription,
+  });
+});
+
 /** POST /api/v1/subscriptions/plans — create/update a plan (super_admin) */
 export const savePlan = asyncHandler(async (req, res) => {
   const plan = await upsertPlan(req.body);
@@ -594,4 +685,5 @@ export default {
   getCancelPreview,
   getMyCancellationRequest,
   submitCancellationRequest,
+  switchMyPlan,
 };

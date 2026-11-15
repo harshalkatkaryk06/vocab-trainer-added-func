@@ -12,6 +12,9 @@ export const grantAccess = (email, durationDays, planId) =>
 export const revokeAccess = (id, reason) =>
   api.post(`/subscriptions/revoke/${id}`, { reason });
 
+export const switchMyPlan = (planId) =>
+  api.post("/subscriptions/switch-plan", { planId });
+
 export const savePlan = (planData) => api.post("/subscriptions/plans", planData);
 
 export const createOrder = (planId) => api.post("/payments/order", { planId });

@@ -37,6 +37,8 @@ export default function CancelSubscription() {
   const preview = previewQuery.data?.data || null;
   const request = requestQuery.data?.data || null;
   const loading = previewQuery.isPending || requestQuery.isPending;
+  const previewError = previewQuery.error?.response;
+  const isIneligible = previewError?.status === 403;
   const loadError =
     requestQuery.error?.response?.data?.message ||
     requestQuery.error?.message ||
@@ -84,6 +86,11 @@ export default function CancelSubscription() {
           submitError.response.data.message ||
             "The refund estimate changed or a request is already open. Review the latest information."
         );
+      } else if (submitError.response?.status === 403) {
+        setActionError(
+          submitError.response.data.message ||
+            "You are not eligible to request cancellation."
+        );
       } else {
         setActionError(
           submitError.response?.data?.message ||
@@ -99,6 +106,31 @@ export default function CancelSubscription() {
     return (
       <div className="flex min-h-[400px] items-center justify-center">
         <div className="inline-block animate-spin text-3xl text-[#b6abff]">⟳</div>
+      </div>
+    );
+  }
+
+  // Ineligible: no verified paid purchase for the active subscription.
+  // Direct users to the plans page even if they have older request history.
+  if (isIneligible) {
+    return (
+      <div className="mx-auto max-w-[700px] py-10">
+        <div className="rounded-[20px] border-[0.5px] border-[#fb7185]/20 bg-[#0f0f18] p-8">
+          <div className="mb-4 text-3xl text-[#b6abff]">✦</div>
+          <h1 className={`${SERIF} m-0 text-[30px] font-bold text-[#ededf2]`}>
+            Choose a plan to get started
+          </h1>
+          <p className="mt-3 text-sm leading-6 text-[#9a9aae]">
+            Cancellation and refund requests are available for verified paid
+            subscriptions. Explore our plans to unlock more features.
+          </p>
+          <Link
+            to="/plans"
+            className="mt-6 inline-block rounded-[12px] bg-[#7c6cff] px-5 py-3 text-sm font-semibold text-white hover:bg-[#5b4fd6]"
+          >
+            View plans
+          </Link>
+        </div>
       </div>
     );
   }

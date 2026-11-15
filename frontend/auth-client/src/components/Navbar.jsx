@@ -6,6 +6,7 @@ const primaryLinks = [
   { to: "/", label: "Explore", end: true },
   { to: "/library", label: "My library" },
   { to: "/quiz", label: "Practice" },
+  { to: "/quiz-history", label: "Quiz history" },
 ];
 
 export default function Navbar() {

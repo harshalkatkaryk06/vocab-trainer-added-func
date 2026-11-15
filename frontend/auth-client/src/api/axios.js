@@ -46,16 +46,14 @@ api.interceptors.request.use(
 
 // ─────────────────────────────────────────────
 // SINGLE-FLIGHT REFRESH
-// One shared in-flight /auth/refresh, no matter how many callers want
-// it (reactive 401s, the proactive timer, StrictMode double-mount).
-// This is what keeps the backend from seeing the same rotated cookie
-// twice and wiping every session.
+// Refreshes are single-flight within a tab and serialized across tabs
+// to avoid submitting a shared rotating cookie concurrently.
 // ─────────────────────────────────────────────
 let refreshPromise = null;
 
 export const refreshAccessToken = () => {
   if (!refreshPromise) {
-    refreshPromise = (async () => {
+    const performRefresh = async () => {
       // Bare axios (not `api`) so this request skips the interceptors
       // and can never recurse into itself.
       const res = await axios.post(`${baseURL}/auth/refresh`, {}, { withCredentials: true });
@@ -63,7 +61,12 @@ export const refreshAccessToken = () => {
       setAccessToken(newToken);
       if (onTokenRefreshed) onTokenRefreshed(newToken);
       return newToken;
-    })();
+    };
+
+    refreshPromise =
+      typeof navigator !== "undefined" && navigator.locks?.request
+        ? navigator.locks.request("vocabtrainer-auth-refresh", performRefresh)
+        : performRefresh();
 
     // Clear the slot once settled (success or failure) so the next
     // expiry can refresh again. The catch here only guards the cleanup

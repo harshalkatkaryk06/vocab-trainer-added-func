@@ -72,6 +72,12 @@
   --vt-shadow-card: 0 12px 32px rgb(0 0 0 / 20%);
 }
 
+@media (min-width: 761px) {
+  :root:has(.vt-admin-layout) {
+    --vt-theme-toggle-right: clamp(0.85rem, 2vw, 1.35rem);
+  }
+}
+
 html,
 body,
 #root {
@@ -598,7 +604,7 @@ button:enabled {
   color: var(--vt-accent-strong);
   font-size: 0.68rem;
   font-weight: 650;
-  margin-right: 13rem;
+  margin-right: calc(var(--vt-theme-toggle-right) + 5.5rem);
 }
 
 .vt-admin-menu-toggle,

@@ -17,6 +17,7 @@ import {
   submitCancellationRequest,
   savePlan,
   getCancellationRequests,
+  switchMyPlan,
 } from "../controllers/subscriptionController.js";
 
 const router = express.Router();
@@ -72,6 +73,14 @@ router.post(
   requireAdminOrAbove,
   validate(schemas.grantAccess),
   grantAccess
+);
+
+/** Super admin switches their own plan (no payment gateway) */
+router.post(
+  "/switch-plan",
+  requireSuperAdmin,
+  validate(schemas.switchPlan),
+  switchMyPlan
 );
 
 /** Revoke a subscription (super_admin only) */

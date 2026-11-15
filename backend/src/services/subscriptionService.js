@@ -24,11 +24,29 @@ export const activatePurchasedSubscription = async ({
   plan,
   paymentId,
 }) => {
+  const revokeOlderSelfSwitches = async (purchaseDate) =>
+    Subscription.updateMany(
+      {
+        userId,
+        type: "manual",
+        grantedBy: userId,
+        status: "active",
+        createdAt: { $lte: purchaseDate },
+      },
+      {
+        status: "revoked",
+        revokedBy: userId,
+        revokedAt: purchaseDate,
+        revocationReason: "superseded_by_purchase",
+      }
+    );
+
   const existing = await Subscription.findOne({
     userId,
     purchaseReference: paymentId,
   });
   if (existing) {
+    await revokeOlderSelfSwitches(existing.createdAt || existing.startDate);
     if (existing.type !== "purchase") {
       existing.type = "purchase";
       await existing.save();
@@ -42,7 +60,7 @@ export const activatePurchasedSubscription = async ({
     startDate.getTime() + durationDays * 24 * 60 * 60 * 1000
   );
 
-  return Subscription.create({
+  const subscription = await Subscription.create({
     userId,
     planId: plan._id,
     planSnapshot: {
@@ -59,15 +77,32 @@ export const activatePurchasedSubscription = async ({
     expiryDate,
     purchaseReference: paymentId,
   });
+  await revokeOlderSelfSwitches(subscription.createdAt);
+  return subscription;
 };
 
 /** Find a paid active subscription, correcting legacy purchases recorded as manual. */
 export const findActivePurchasedSubscription = async (userId) => {
+  const selfSwitchedPlan = await Subscription.findOne({
+    userId,
+    type: "manual",
+    grantedBy: userId,
+    status: "active",
+    $or: [{ expiryDate: null }, { expiryDate: { $gt: new Date() } }],
+  }).sort({ createdAt: -1 });
+
   const purchase = await Subscription.findOne({
     userId,
     type: "purchase",
     status: "active",
+    $or: [{ expiryDate: null }, { expiryDate: { $gt: new Date() } }],
   }).sort({ createdAt: -1 });
+  if (
+    selfSwitchedPlan &&
+    (!purchase || selfSwitchedPlan.createdAt > purchase.createdAt)
+  ) {
+    return null;
+  }
   if (purchase) return purchase;
 
   const legacyPurchases = await Subscription.find({
@@ -118,7 +153,9 @@ export const getOrCreateFreePlan = async () => {
 
 /** List all plans (public + inactive for admin). */
 export const listPlans = async ({ includeInactive = false } = {}) => {
-  const filter = includeInactive ? {} : { isActive: true };
+  const filter = includeInactive
+    ? {}
+    : { isActive: true, isPublic: true };
   return Plan.find(filter).sort({ sortOrder: 1, createdAt: 1 }).lean();
 };
 
@@ -143,13 +180,38 @@ export const upsertPlan = async (planData) => {
 export const getEffectiveEntitlement = async (userId) => {
   const freePlan = await getOrCreateFreePlan();
 
-  // Find the best active subscription for the user.
   const now = new Date();
-  const activeSub = await Subscription.findOne({
+  const activeFilter = {
     userId,
     status: "active",
     $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }],
-  }).sort({ expiryDate: -1, createdAt: -1 });
+  };
+  const selfSwitch = await Subscription.findOne({
+    ...activeFilter,
+    type: "manual",
+    grantedBy: userId,
+  }).sort({ createdAt: -1 });
+
+  const latestPurchase = await Subscription.findOne({
+    ...activeFilter,
+    type: "purchase",
+  }).sort({ createdAt: -1 });
+  const bestByExpiry = await Subscription.findOne(activeFilter).sort({
+    expiryDate: -1,
+    createdAt: -1,
+  });
+
+  // The most recent self-switch or paid purchase wins. Among purchases, prefer
+  // the newest one so a later plan purchase is reflected immediately.
+  let activeSub = bestByExpiry;
+  if (selfSwitch) {
+    activeSub =
+      latestPurchase && latestPurchase.createdAt >= selfSwitch.createdAt
+        ? latestPurchase
+        : selfSwitch;
+  } else if (bestByExpiry?.type === "purchase") {
+    activeSub = latestPurchase || bestByExpiry;
+  }
 
   if (!activeSub) {
     return {

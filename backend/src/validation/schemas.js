@@ -187,6 +187,13 @@ export const schemas = {
     }),
   }),
 
+  // POST /subscriptions/switch-plan — super admin switches their own plan (no payment)
+  switchPlan: z.object({
+    body: z.object({
+      planId: z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid plan id"),
+    }),
+  }),
+
   // POST /subscriptions/revoke/:id
   revokeAccess: z.object({
     params: z.object({
