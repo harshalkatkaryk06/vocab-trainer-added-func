@@ -1,5 +1,4 @@
-import dotenv from "dotenv";
-dotenv.config(); // ← must be first, before any other import that needs env vars
+import "dotenv/config";
 
 import app from "./app.js";
 import connectDB from "./config/db.js";
@@ -31,13 +30,14 @@ const seedDefaultPlans = async () => {
         aiCalls: "unlimited",
         durationDays: 30,
         price: 9.99,
+        priceMinorUnits: 999,
         currency: "USD",
         isActive: true,
         isPublic: true,
         sortOrder: 1,
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
   );
   logger.info("Seeded default Pro (paid) plan");
 };

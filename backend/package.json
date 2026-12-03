@@ -2,7 +2,14 @@
   "type": "module",
   "scripts": {
     "dev": "nodemon src/server.js",
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "migrate": "node-pg-migrate --database-url-var NEON_DATABASE_URL_DIRECT up",
+    "migrate:payments": "node scripts/migratePayments.js",
+    "migrate:payments:dry-run": "node scripts/migratePayments.js --dry-run",
+    "payment:activation-index": "node scripts/ensurePurchaseReferenceIndex.js",
+    "migrate:plan-prices": "node scripts/migratePlanPrices.js",
+    "payments:reconcile": "node scripts/runPaymentReconciliation.js",
+    "test": "node --test src/tests/payments.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -15,7 +22,9 @@
     "helmet": "^8.2.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.6.3",
+    "node-pg-migrate": "^7.5.0",
     "openai": "^6.42.0",
+    "pg": "^8.14.0",
     "razorpay": "^2.9.8",
     "resend": "^6.38.0",
     "winston": "^3.19.0",

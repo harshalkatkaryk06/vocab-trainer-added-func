@@ -13,6 +13,7 @@ import { calculateRefund } from "../services/refundService.js";
 import User from "../models/User.js";
 import Subscription from "../models/Subscription.js";
 import Transaction from "../models/Transaction.js";
+import { query as neonQuery } from "../db/neon.js";
 import Plan from "../models/Plan.js";
 import AIUsage from "../models/AIUsage.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -20,11 +21,70 @@ import asyncHandler from "../utils/asyncHandler.js";
 import { logAudit, logSecurityEvent } from "../utils/auditLog.js";
 import CancellationRequest from "../models/CancellationRequest.js";
 import { createAlert } from "../services/alertService.js";
+import logger from "../config/logger.js";
 import {
   sendCancellationRequestAcknowledgment,
   sendCancellationRequestReviewNotice,
 } from "../services/cancellationEmailService.js";
-import logger from "../config/logger.js";
+
+const toPaymentTransaction = (row) => ({
+  _id: row.source_mongo_id || row.id,
+  neon_id: row.id,
+  userId: row.user_id,
+  subscriptionId: row.subscription_id,
+  amount: Number(row.amount_minor_units),
+  currency: row.currency,
+  status: row.status,
+  planSnapshot: row.plan_snapshot || {},
+  razorpayPaymentId: row.razorpay_payment_id,
+  paidAt: row.paid_at,
+  createdAt: row.created_at,
+});
+
+const getPaidTransactionForSubscription = async (userId, subscription) => {
+  const subscriptionId = subscription._id;
+  // First use the direct subscription link. If a legacy transaction missed
+  // that link during migration, the subscription purchase reference provides
+  // the payment ID used to verify and repair the link below.
+  const linked = await neonQuery(
+    `SELECT id, source_mongo_id, user_id, subscription_id,
+            amount_minor_units, currency, status, razorpay_payment_id,
+            paid_at, plan_snapshot, created_at
+     FROM transactions
+     WHERE subscription_id = $1 AND user_id = $2 AND status = 'paid'
+     ORDER BY paid_at DESC NULLS LAST, created_at DESC
+     LIMIT 1`,
+    [subscriptionId.toString(), userId.toString()]
+  );
+  if (linked.rows.length) return toPaymentTransaction(linked.rows[0]);
+
+  if (subscription.purchaseReference) {
+    const legacy = await neonQuery(
+      `SELECT id, source_mongo_id, user_id, subscription_id,
+              amount_minor_units, currency, status, razorpay_payment_id,
+              paid_at, plan_snapshot, created_at
+       FROM transactions
+       WHERE user_id = $1 AND razorpay_payment_id = $2 AND status = 'paid'
+         AND (subscription_id = $3 OR subscription_id IS NULL)
+       LIMIT 1`,
+      [userId.toString(), subscription.purchaseReference, subscriptionId.toString()]
+    );
+    if (legacy.rows.length) {
+      const row = legacy.rows[0];
+      if (!row.subscription_id) {
+        await neonQuery(
+          `UPDATE transactions SET subscription_id = $2, updated_at = NOW()
+           WHERE id = $1 AND subscription_id IS NULL`,
+          [row.id, subscriptionId.toString()]
+        );
+        row.subscription_id = subscriptionId.toString();
+      }
+      return toPaymentTransaction(row);
+    }
+  }
+
+  return Transaction.findOne({ userId, subscriptionId, status: "paid" });
+};
 
 const reqMeta = (req) => ({
   ip: req.ip,
@@ -162,11 +222,7 @@ export const getCancelPreview = asyncHandler(async (req, res) => {
   //    not by userId + planId + latest — matches cancelSubscription lookup.
   //    The transaction must belong to the authenticated user, reference this
   //    subscription, and be in "paid" (captured) status.
-  const transaction = await Transaction.findOne({
-    userId,
-    subscriptionId: subscription._id,
-    status: "paid",
-  });
+  const transaction = await getPaidTransactionForSubscription(userId, subscription);
 
   if (!transaction) {
     throw new ApiError(
@@ -206,21 +262,9 @@ export const getMyCancellationRequest = asyncHandler(async (req, res) => {
     userId: req.user.userId,
   })
     .sort({ createdAt: -1 })
-    .populate(
-      "transactionId",
-      "paidAt createdAt amount currency planSnapshot razorpayPaymentId refundId refundAmount refundStatus"
-    )
     .populate("subscriptionId", "startDate expiryDate planSnapshot")
     .lean();
-  const transaction =
-    request?.transactionId && typeof request.transactionId === "object"
-      ? request.transactionId
-      : null;
-  const purchasedAt =
-    transaction?.paidAt ||
-    request?.subscriptionId?.startDate ||
-    transaction?.createdAt ||
-    null;
+  const purchasedAt = request?.subscriptionId?.startDate || null;
 
   return res.status(200).json({
     success: true,
@@ -241,15 +285,15 @@ export const getMyCancellationRequest = asyncHandler(async (req, res) => {
           purchasedAt,
           planName:
             request.refundSnapshot?.planName ||
-            transaction?.planSnapshot?.displayName ||
             request.subscriptionId?.planSnapshot?.displayName ||
             "Paid plan",
-          amountPaid:
-            request.refundSnapshot?.amountPaid ?? transaction?.amount ?? 0,
+          amountPaid: request.refundSnapshot?.amountPaid ?? 0,
           expectedRefundAmount: request.refundSnapshot?.refundAmount ?? 0,
-          refundAmount: transaction?.refundAmount ?? null,
-          currency:
-            request.refundSnapshot?.currency || transaction?.currency || "INR",
+          refundAmount:
+            request.refundStatus === "processed"
+              ? request.refundSnapshot?.refundAmount ?? null
+              : null,
+          currency: request.refundSnapshot?.currency || "INR",
         }
       : null,
   });
@@ -276,11 +320,7 @@ export const submitCancellationRequest = asyncHandler(async (req, res) => {
   // 2. The subscription must be associated with a genuine purchase transaction
   //    that belongs to the authenticated user, references this subscription, and
   //    is in "paid" (captured) status.
-  const transaction = await Transaction.findOne({
-    userId,
-    subscriptionId: subscription._id,
-    status: "paid",
-  });
+  const transaction = await getPaidTransactionForSubscription(userId, subscription);
   if (!transaction) {
     throw new ApiError(
       "You are not eligible to request cancellation. No captured Razorpay payment was found for your active subscription.",

@@ -14,9 +14,9 @@ const cancellationRequestSchema = new mongoose.Schema(
       required: true,
     },
     transactionId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Transaction",
+      type: String,
       required: true,
+      trim: true,
     },
     reason: {
       type: String,

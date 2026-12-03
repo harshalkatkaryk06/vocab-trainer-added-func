@@ -232,6 +232,9 @@ export const schemas = {
         .preprocess(
           (val) => {
             if (val === undefined || val === "") return undefined;
+            if (!/^\d+(?:\.\d{1,2})?$/.test(String(val))) {
+              return typeof val === "number" ? Number.NaN : val;
+            }
             const num = parseFloat(String(val));
             return Number.isNaN(num) ? val : num;
           },

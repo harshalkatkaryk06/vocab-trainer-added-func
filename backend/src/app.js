@@ -1,9 +1,9 @@
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import rateLimit from "express-rate-limit";
-import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
 import logger from "./config/logger.js";
@@ -17,7 +17,6 @@ import subscriptionRoutes from "./routes/subscriptionRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
 import alertRoutes from "./routes/alertRoutes.js";
 
-dotenv.config();
 const app = express();
 
 // Validate required environment variables before the app serves requests.
@@ -90,6 +89,11 @@ app.use(
 | Body Parsers + Cookies
 |--------------------------------------------------------------------------
 */
+// Preserve exact bytes for Razorpay HMAC verification before JSON parsing.
+app.use(
+  "/api/v1/payments/webhook",
+  express.raw({ type: "*/*", limit: "10kb" })
+);
 app.use(express.json({ limit: "10kb" }));
 app.use(express.urlencoded({ extended: true, limit: "10kb" }));
 // NoSQL injection protection: strips MongoDB query operators from user input.

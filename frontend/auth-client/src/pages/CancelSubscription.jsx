@@ -136,6 +136,12 @@ export default function CancelSubscription() {
   }
 
   if (request?.isOpen || (!preview && request)) {
+    const requestStatusMessage =
+      request.status === "approved" && request.isOpen
+        ? "Your cancellation request was approved, but refund processing is still being reconciled. You do not need to submit another request."
+        : request.isOpen
+          ? "Your cancellation request has already been submitted and is awaiting review. You do not need to submit another request."
+          : "Your request history, refund progress, and decision timeline are available in the dedicated Cancellation & refund status section on your profile.";
     return (
       <div className="mx-auto max-w-[700px] py-10">
         <div className="rounded-[20px] border-[0.5px] border-[#7c6cff]/20 bg-[#0f0f18] p-8">
@@ -144,9 +150,7 @@ export default function CancelSubscription() {
             View your cancellation status
           </h1>
           <p className="mt-3 text-sm leading-6 text-[#9a9aae]">
-            Your request history, refund progress, and decision timeline are
-            available in the dedicated Cancellation &amp; refund status section
-            on your profile.
+            {requestStatusMessage}
           </p>
           <Link
             to="/profile"

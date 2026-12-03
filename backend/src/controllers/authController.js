@@ -420,6 +420,7 @@ export const refreshToken = asyncHandler(async (req, res) => {
 export const logoutUser = asyncHandler(async (req, res) => {
   const incomingRefreshToken =
     req.cookies[process.env.REFRESH_COOKIE_NAME];
+  let loggedOutUser = null;
 
   if (incomingRefreshToken) {
     try {
@@ -431,6 +432,7 @@ export const logoutUser = asyncHandler(async (req, res) => {
       const user = await User.findById(decoded.userId);
 
       if (user) {
+        loggedOutUser = user;
         const hashedToken = hashToken(incomingRefreshToken);
 
         user.refreshTokens = user.refreshTokens.filter(
@@ -444,6 +446,12 @@ export const logoutUser = asyncHandler(async (req, res) => {
     }
   }
 
+  // Logout is intentionally public so an expired session can still clear its
+  // cookie. Use optional identity for audit logging instead of assuming auth.
+  if (!loggedOutUser && req.user?.userId) {
+    loggedOutUser = await User.findById(req.user.userId).catch(() => null);
+  }
+
   res.clearCookie(process.env.REFRESH_COOKIE_NAME, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -451,16 +459,18 @@ export const logoutUser = asyncHandler(async (req, res) => {
     path: "/api/v1/auth",
   });
 
-  await createAlert({
-    type: "logout",
-    category: "authentication",
-    severity: "INFO",
-    title: "User logged out",
-    description: `User ${req.user.email} logged out`,
-    userId: req.user.userId,
-    userEmail: req.user.email,
-    ...reqMeta(req),
-  });
+  if (loggedOutUser) {
+    await createAlert({
+      type: "logout",
+      category: "authentication",
+      severity: "INFO",
+      title: "User logged out",
+      description: `User ${loggedOutUser.email} logged out`,
+      userId: loggedOutUser._id,
+      userEmail: loggedOutUser.email,
+      ...reqMeta(req),
+    });
+  }
 
   return res.status(200).json({
     success: true,

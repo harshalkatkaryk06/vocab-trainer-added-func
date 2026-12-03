@@ -22,6 +22,9 @@ export const createOrder = (planId) => api.post("/payments/order", { planId });
 export const verifyPayment = (payload) =>
   api.post("/payments/verify", payload);
 
+export const getPaymentStatus = (orderId) =>
+  api.get(`/payments/status/${encodeURIComponent(orderId)}`);
+
 export const getPaymentHistory = () => api.get("/payments/history");
 
 export const getAllPayments = () => api.get("/payments/admin/all");

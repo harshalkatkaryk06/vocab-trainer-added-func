@@ -7,6 +7,7 @@ import {
   grantAccess,
   createOrder,
   verifyPayment,
+  getPaymentStatus,
   switchMyPlan,
 } from "../api/subscriptions";
 import { subscriptionQueryKeys, useMyEntitlement, usePlanCatalog } from "../queries/subscriptions";
@@ -165,6 +166,26 @@ export default function PlansPage() {
               setMsg({ type: "err", text: verifyRes.data.message || "Payment verification failed." });
             }
           } catch (err) {
+            try {
+              const statusRes = await getPaymentStatus(response.razorpay_order_id);
+              const paymentStatus = statusRes.data.data;
+              if (paymentStatus.status === "paid" && paymentStatus.subscriptionActivationStatus === "activated") {
+                setMsg({ type: "ok", text: "Payment successful! Subscription activated." });
+                await queryClient.invalidateQueries({
+                  queryKey: subscriptionQueryKeys.entitlement(user?.id),
+                });
+                await queryClient.invalidateQueries({
+                  queryKey: subscriptionQueryKeys.paymentHistory(user?.id),
+                });
+                return;
+              }
+              if (paymentStatus.status === "paid") {
+                setMsg({ type: "ok", text: "Payment received. Subscription activation is still processing; refresh your plan shortly." });
+                return;
+              }
+            } catch {
+              // Keep the verification error below if the status check also fails.
+            }
             setMsg({ type: "err", text: err?.response?.data?.message || "Payment verification failed." });
           } finally {
             setPaying(null);

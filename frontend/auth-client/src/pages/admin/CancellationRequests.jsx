@@ -17,7 +17,7 @@ const PAGE_SIZE = 25;
 const statuses = [
   { value: "", label: "All statuses" },
   { value: "pending_review", label: "Pending review" },
-  { value: "approved", label: "Approved" },
+  { value: "approved", label: "Approved / recovery" },
   { value: "rejected", label: "Rejected" },
   { value: "completed", label: "Completed" },
 ];
@@ -118,6 +118,9 @@ export default function CancellationRequests() {
           queryKey: subscriptionQueryKeys.adminSubscriptions(user?.id),
         }),
         queryClient.invalidateQueries({
+          queryKey: subscriptionQueryKeys.entitlement(user?.id),
+        }),
+        queryClient.invalidateQueries({
           queryKey: subscriptionQueryKeys.systemHealth(user?.id),
         }),
       ]);
@@ -215,6 +218,8 @@ export default function CancellationRequests() {
             const refund = request.refundSnapshot || {};
             const canReview =
               request.status === "pending_review" && request.isOpen;
+            const canResumeApproval =
+              request.status === "approved" && request.isOpen;
 
             return (
               <article
@@ -329,19 +334,21 @@ export default function CancellationRequests() {
                   )}
                 </div>
 
-                {canReview && (
+                {(canReview || canResumeApproval) && (
                   <div className="mt-4 flex flex-wrap justify-end gap-2">
-                    <button
-                      onClick={() => openDecision(request, "reject")}
-                      className="rounded-[10px] border border-[#fb7185]/25 px-4 py-2 text-xs font-semibold text-[#fb7185] transition-colors hover:bg-[#fb7185]/10"
-                    >
-                      Reject request
-                    </button>
+                    {canReview && (
+                      <button
+                        onClick={() => openDecision(request, "reject")}
+                        className="rounded-[10px] border border-[#fb7185]/25 px-4 py-2 text-xs font-semibold text-[#fb7185] transition-colors hover:bg-[#fb7185]/10"
+                      >
+                        Reject request
+                      </button>
+                    )}
                     <button
                       onClick={() => openDecision(request, "approve")}
                       className="rounded-[10px] bg-[#7c6cff] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#5b4fd6]"
                     >
-                      Approve request
+                      {canResumeApproval ? "Resume approval / refund" : "Approve request"}
                     </button>
                   </div>
                 )}
@@ -401,7 +408,9 @@ export default function CancellationRequests() {
             <p className="mt-3 text-sm leading-6 text-[#9a9aae]">
               {decision === "approve"
                 ? approvingRefund
-                  ? `This will initiate a ${fmtMoney(snapshot.refundAmount, snapshot.currency)} refund to the customer's original payment method and cancel paid access.`
+                  ? activeRequest.status === "approved"
+                    ? `Resume this approved request. The system will first look for an existing ${fmtMoney(snapshot.refundAmount, snapshot.currency)} Razorpay refund and will not create another if one is found. Paid access will be cancelled when reconciliation succeeds.`
+                    : `This will initiate a ${fmtMoney(snapshot.refundAmount, snapshot.currency)} refund to the customer's original payment method and cancel paid access.`
                   : "This will cancel paid access. The saved calculation indicates no refund is due."
                 : "This will close the request. The customer's paid subscription remains active."}
             </p>

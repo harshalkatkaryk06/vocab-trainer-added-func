@@ -4,6 +4,8 @@ import Transaction from "../models/Transaction.js";
 import AIUsage from "../models/AIUsage.js";
 import User from "../models/User.js";
 import logger from "../config/logger.js";
+import { toMinorUnits } from "../utils/money.js";
+import { query as neonQuery } from "../db/neon.js";
 
 /**
  * Subscription service — centralized plan and entitlement logic.
@@ -41,18 +43,17 @@ export const activatePurchasedSubscription = async ({
       }
     );
 
-  const existing = await Subscription.findOne({
-    userId,
-    purchaseReference: paymentId,
-  });
-  if (existing) {
-    await revokeOlderSelfSwitches(existing.createdAt || existing.startDate);
-    if (existing.type !== "purchase") {
-      existing.type = "purchase";
-      await existing.save();
+  const ensurePurchase = async (subscription) => {
+    await revokeOlderSelfSwitches(subscription.createdAt || subscription.startDate);
+    if (subscription.type !== "purchase") {
+      subscription.type = "purchase";
+      await subscription.save();
     }
-    return existing;
-  }
+    return subscription;
+  };
+
+  const existing = await Subscription.findOne({ userId, purchaseReference: paymentId });
+  if (existing) return ensurePurchase(existing);
 
   const durationDays = plan.durationDays || 30;
   const startDate = new Date();
@@ -60,25 +61,31 @@ export const activatePurchasedSubscription = async ({
     startDate.getTime() + durationDays * 24 * 60 * 60 * 1000
   );
 
-  const subscription = await Subscription.create({
-    userId,
-    planId: plan._id,
-    planSnapshot: {
-      name: plan.name,
-      displayName: plan.displayName,
-      aiCalls: plan.aiCalls,
-      durationDays,
-      price: plan.price,
-      currency: plan.currency,
-    },
-    type: "purchase",
-    status: "active",
-    startDate,
-    expiryDate,
-    purchaseReference: paymentId,
-  });
-  await revokeOlderSelfSwitches(subscription.createdAt);
-  return subscription;
+  let subscription;
+  try {
+    subscription = await Subscription.create({
+      userId,
+      planId: plan._id,
+      planSnapshot: {
+        name: plan.name,
+        displayName: plan.displayName,
+        aiCalls: plan.aiCalls,
+        durationDays,
+        price: plan.price,
+        currency: plan.currency,
+      },
+      type: "purchase",
+      status: "active",
+      startDate,
+      expiryDate,
+      purchaseReference: paymentId,
+    });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    subscription = await Subscription.findOne({ userId, purchaseReference: paymentId });
+    if (!subscription) throw error;
+  }
+  return ensurePurchase(subscription);
 };
 
 /** Find a paid active subscription, correcting legacy purchases recorded as manual. */
@@ -113,12 +120,29 @@ export const findActivePurchasedSubscription = async (userId) => {
   }).sort({ createdAt: -1 });
 
   for (const subscription of legacyPurchases) {
-    const transaction = await Transaction.findOne({
+    let transaction = await Transaction.findOne({
       userId,
       subscriptionId: subscription._id,
       razorpayPaymentId: subscription.purchaseReference,
       status: "paid",
     });
+
+    // Payment transactions were moved to Neon. Legacy subscriptions can still
+    // have type="manual" even when their purchase reference points to a paid
+    // Neon transaction, so check Neon before treating them as non-purchases.
+    if (!transaction) {
+      const result = await neonQuery(
+        `SELECT id
+         FROM transactions
+         WHERE user_id = $1
+           AND razorpay_payment_id = $2
+           AND status = 'paid'
+           AND (subscription_id = $3 OR subscription_id IS NULL)
+         LIMIT 1`,
+        [userId.toString(), subscription.purchaseReference, subscription._id.toString()]
+      );
+      transaction = result.rows[0] || null;
+    }
 
     if (transaction) {
       subscription.type = "purchase";
@@ -141,6 +165,7 @@ export const getOrCreateFreePlan = async () => {
       aiCalls: 2, // existing daily limit preserved
       durationDays: null,
       price: 0,
+      priceMinorUnits: 0,
       currency: "USD",
       isActive: true,
       isPublic: true,
@@ -167,6 +192,11 @@ export const getPlanById = async (planId) => {
 /** Create/update a plan (admin). */
 export const upsertPlan = async (planData) => {
   const { _id, ...rest } = planData;
+  if (rest.price !== undefined) {
+    rest.priceMinorUnits = toMinorUnits(rest.price);
+  } else if (!_id) {
+    rest.priceMinorUnits = 0;
+  }
   if (_id) {
     return Plan.findByIdAndUpdate(_id, rest, { new: true, runValidators: true });
   }

@@ -22,6 +22,7 @@ const validateEnv = () => {
   const errors = [];
 
   // Required secrets / config (must be real values, not placeholders).
+  // These are required for the application to start at all.
   const required = [
     "MONGO_URI",
     "JWT_ACCESS_SECRET",
@@ -31,6 +32,11 @@ const validateEnv = () => {
     "BREVO_API_KEY",
     "BREVO_SENDER_EMAIL",
     "CLIENT_URL",
+    "NEON_DATABASE_URL",
+    "NEON_DATABASE_URL_DIRECT",
+    "RAZORPAY_KEY_ID",
+    "RAZORPAY_KEY_SECRET",
+    "RAZORPAY_WEBHOOK_SECRET",
   ];
 
   for (const name of required) {
@@ -91,6 +97,11 @@ const validateEnv = () => {
       "harshalkatkar76@gmail.com"
     ),
     LOG_LEVEL: optionalString("LOG_LEVEL"),
+    NEON_DATABASE_URL: process.env.NEON_DATABASE_URL,
+    NEON_DATABASE_URL_DIRECT: process.env.NEON_DATABASE_URL_DIRECT,
+    RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID,
+    RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET,
+    RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET,
   };
 };
 

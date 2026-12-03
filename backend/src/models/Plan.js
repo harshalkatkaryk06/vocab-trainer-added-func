@@ -38,6 +38,13 @@ const planSchema = new mongoose.Schema(
       min: 0,
     },
 
+    priceMinorUnits: {
+      type: Number,
+      min: 0,
+      validate: Number.isSafeInteger,
+      default: null,
+    },
+
     currency: {
       type: String,
       default: "USD",
