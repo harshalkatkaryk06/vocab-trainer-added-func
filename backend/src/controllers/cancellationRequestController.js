@@ -15,6 +15,31 @@ import { createRazorpayRefund } from "../services/razorpayRefundService.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import logger from "../config/logger.js";
 
+const isMongoObjectId = (value) => mongoose.isValidObjectId(value);
+const isUuid = (value) =>
+  typeof value === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+
+const toTransactionShape = (row) => ({
+  _id: row.source_mongo_id || row.id,
+  neon_id: row.id,
+  source_mongo_id: row.source_mongo_id,
+  userId: row.user_id,
+  planId: row.plan_id,
+  subscriptionId: row.subscription_id,
+  amount: Number(row.amount_minor_units),
+  currency: row.currency,
+  status: row.status,
+  razorpayOrderId: row.razorpay_order_id,
+  razorpayPaymentId: row.razorpay_payment_id,
+  paidAt: row.paid_at,
+  planSnapshot: row.plan_snapshot || {},
+  description: row.description,
+  metadata: row.metadata || {},
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
 const getRequestContext = async (request) => {
   const customer = await User.findById(request.userId)
     .select("username email")
