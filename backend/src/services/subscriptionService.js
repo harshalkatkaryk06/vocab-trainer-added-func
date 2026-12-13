@@ -5,6 +5,7 @@ import AIUsage from "../models/AIUsage.js";
 import User from "../models/User.js";
 import logger from "../config/logger.js";
 import { ApiError } from "../utils/ApiError.js";
+import { toMinorUnits } from "../utils/money.js";
 
 /**
  * Subscription service — centralized plan and entitlement logic.
