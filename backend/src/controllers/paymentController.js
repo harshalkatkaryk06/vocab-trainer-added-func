@@ -32,11 +32,6 @@ import {
 import asyncHandler from "../utils/asyncHandler.js";
 import logger from "../config/logger.js";
 import { toMinorUnits } from "../utils/money.js";
-import {
-  matchesCapturedPayment,
-  verifyPaymentSignature,
-  verifyWebhookSignature,
-} from "../utils/razorpayVerification.js";
 import { retryRazorpayRead } from "../services/razorpayReadService.js";
 import { claimWebhookEvent } from "../services/webhookEventService.js";
 import {

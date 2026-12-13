@@ -36,11 +36,12 @@ const validateEnv = () => {
     "BREVO_API_KEY",
     "BREVO_SENDER_EMAIL",
     "CLIENT_URL",
+    "NEON_DATABASE_URL",
     "RAZORPAY_KEY_ID",
     "RAZORPAY_KEY_SECRET",
-    "RAZORPAY_WEBHOOK_SECRET",
   ];
 
+  if (nodeEnv !== "development") required.push("RAZORPAY_WEBHOOK_SECRET");
   if (nodeEnv === "production") required.push("PROD_CLIENT_URL");
 
   for (const name of required) {
@@ -120,7 +121,7 @@ const validateEnv = () => {
     ),
     LOG_LEVEL: optionalString("LOG_LEVEL"),
     NEON_DATABASE_URL: process.env.NEON_DATABASE_URL,
-    NEON_DATABASE_URL_DIRECT: process.env.NEON_DATABASE_URL_DIRECT,
+    NEON_DATABASE_URL_DIRECT: optionalString("NEON_DATABASE_URL_DIRECT"),
     RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID,
     RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET,
     RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET,

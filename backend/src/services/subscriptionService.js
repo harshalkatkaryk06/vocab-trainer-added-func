@@ -58,13 +58,10 @@ export const activatePurchasedSubscription = async ({
     await revokeOlderSelfSwitches(existing.createdAt || existing.startDate);
     if (existing.type !== "purchase") {
       existing.type = "purchase";
-      await existing.save();
+      await existing.save(session ? { session } : undefined);
     }
-    return subscription;
-  };
-
-  const existing = await Subscription.findOne({ userId, purchaseReference: paymentId });
-  if (existing) return ensurePurchase(existing);
+    return existing;
+  }
 
   const durationDays = plan.durationDays || 30;
   const startDate = new Date();
