@@ -353,10 +353,15 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
       }
     } catch (error) {
       logger.error(
-        `Razorpay refund request failed for cancellation request ${request._id} (status ${error.statusCode || "unknown"})`
+        `Razorpay refund request failed for cancellation request ${request._id}: ${error.message}`
       );
+      const statusCode = Number(error.statusCode || error.status);
+      const definitiveRejection =
+        statusCode >= 400 && statusCode < 500 && ![408, 409].includes(statusCode);
       throw new ApiError(
-        "Refund status is not confirmed. The same request can be safely retried.",
+        definitiveRejection
+          ? `Razorpay rejected the refund: ${error.message}`
+          : "Refund status is not confirmed. The same request can be safely retried.",
         502
       );
     }

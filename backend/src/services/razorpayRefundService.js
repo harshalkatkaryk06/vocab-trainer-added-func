@@ -23,8 +23,15 @@ export const createRazorpayRefund = async ({
 
   const result = await response.json().catch(() => null);
   if (!response.ok) {
-    const error = new Error(`Razorpay refund request failed (${response.status})`);
+    const gatewayError = result?.error || {};
+    const description = gatewayError.description || gatewayError.reason || gatewayError.code;
+    const error = new Error(
+      description
+        ? `Razorpay refund request failed (${response.status}): ${description}`
+        : `Razorpay refund request failed (${response.status})`
+    );
     error.statusCode = response.status;
+    error.gatewayCode = gatewayError.code;
     throw error;
   }
   return result;
