@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import Word from "../models/Word.js";
 import QuizAttempt from "../models/QuizAttempt.js";
-import getOpenAIClient from "../utils/openaiClient.js";
+import { getGenAIClient } from "../services/genAIProvider.js";
 import logger from "../config/logger.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
@@ -57,10 +57,10 @@ Words:
 ${list}`;
 
   try {
-    const client = getOpenAIClient();
+    const { client, model } = await getGenAIClient();
 
     const response = await client.chat.completions.create({
-      model: "gpt-4o-mini",
+      model,
       response_format: { type: "json_object" },
       temperature: 0.7,
       messages: [

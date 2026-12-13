@@ -5,11 +5,35 @@ import { logAudit, logSecurityEvent } from "../utils/auditLog.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { parsePagination } from "../utils/pagination.js";
+import { getGenAISetting, setGenAIProvider } from "../services/genAIProvider.js";
 
 /** Helper: extract request metadata for audit logging. */
 const reqMeta = (req) => ({
   ip: req.ip,
   userAgent: req.get("User-Agent") || undefined,
+});
+
+export const getAIProvider = asyncHandler(async (_req, res) => {
+  const setting = await getGenAISetting();
+  return res.status(200).json({ success: true, data: { provider: setting.provider } });
+});
+
+export const updateAIProvider = asyncHandler(async (req, res) => {
+  const result = await setGenAIProvider(req.body.provider);
+  await logAudit({
+    actorId: req.user.userId,
+    actorEmail: req.user.email,
+    actorRole: req.user.role,
+    action: "admin_update_genai_provider",
+    targetType: "GenAISetting",
+    metadata: {
+      previousProvider: result.previousProvider,
+      newProvider: result.provider,
+      changed: result.changed,
+    },
+    ...reqMeta(req),
+  });
+  return res.status(200).json({ success: true, data: { provider: result.provider } });
 });
 
 /**

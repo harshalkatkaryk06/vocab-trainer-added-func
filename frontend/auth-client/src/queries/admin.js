@@ -1,14 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getAdminUsers,
   getAdmins,
   getAuditLogs,
   getSecurityEvents,
+  getAIProvider,
+  updateAIProvider,
 } from "../api/admin";
 import { getAllPayments, getCancellationRequests } from "../api/subscriptions";
 import { fetchApiData } from "./apiData";
 
 export const adminQueryKeys = {
+  aiProvider: ["adminAIProvider"],
   users: (userId, page) => page === undefined ? ["adminUsers", userId] : ["adminUsers", userId, page],
   admins: (userId, page) => page === undefined ? ["admins", userId] : ["admins", userId, page],
   auditLogs: (userId, params) =>
@@ -18,6 +21,25 @@ export const adminQueryKeys = {
   payments: (userId, page) => page === undefined ? ["adminPayments", userId] : ["adminPayments", userId, page],
   cancellationRequests: (userId, transactionIds) => ["paymentCancellationRequests", userId, transactionIds],
 };
+
+export function useAIProvider() {
+  return useQuery({
+    queryKey: adminQueryKeys.aiProvider,
+    queryFn: () => fetchApiData(getAIProvider),
+  });
+}
+
+export function useUpdateAIProvider() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (provider) => {
+      const response = await updateAIProvider(provider);
+      if (!response.data.success) throw new Error(response.data.message || "Could not update AI provider.");
+      return response.data;
+    },
+    onSuccess: (data) => queryClient.setQueryData(adminQueryKeys.aiProvider, data),
+  });
+}
 
 export function useAdminUsers(userId, page = 1) {
   return useQuery({

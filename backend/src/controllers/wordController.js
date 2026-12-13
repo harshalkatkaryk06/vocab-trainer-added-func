@@ -1,19 +1,10 @@
-import OpenAI from "openai";
 import Word from "../models/Word.js";
 import mongoose from "mongoose";
 import logger from "../config/logger.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { parsePagination } from "../utils/pagination.js";
-
-let openai = null;
-
-const getOpenAIClient = () => {
-  if (!openai) {
-    openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-  }
-  return openai;
-};
+import { getGenAIClient } from "../services/genAIProvider.js";
 
 export const searchWord = asyncHandler(async (req, res) => {
   let { word, forceExact } = req.body;
@@ -110,10 +101,10 @@ export const searchWord = asyncHandler(async (req, res) => {
     }
     `;
 
-  const client = getOpenAIClient();
+  const { client, model } = await getGenAIClient();
 
   const response = await client.chat.completions.create({
-    model: "gpt-4o-mini",
+    model,
     messages: [
       {
         role: "system",
@@ -146,7 +137,7 @@ export const searchWord = asyncHandler(async (req, res) => {
       data.type = "word";
     }
   } catch (err) {
-    logger.error("Failed to parse OpenAI response:", rawContent);
+    logger.error("Failed to parse AI response:", rawContent);
     throw new ApiError("Failed to parse AI response", 500);
   }
 

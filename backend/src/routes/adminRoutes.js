@@ -13,6 +13,8 @@ import {
   revokeAdmin,
   getAuditLogs,
   getSecurityEvents,
+  getAIProvider,
+  updateAIProvider,
 } from "../controllers/adminController.js";
 import {
   listAllPlansAdmin,
@@ -71,6 +73,8 @@ router.get("/audit-logs", requireAdminOrAbove, getAuditLogs);
  * Security events (admin or super_admin).
  */
 router.get("/security-events", requireAdminOrAbove, getSecurityEvents);
+router.get("/genai-provider", requireAdminOrAbove, getAIProvider);
+router.put("/genai-provider", requireAdminOrAbove, updateAIProvider);
 
 /**
  * Subscription plans management (admin or super_admin).

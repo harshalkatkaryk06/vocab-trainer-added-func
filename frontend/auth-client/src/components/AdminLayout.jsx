@@ -1,6 +1,7 @@
 ﻿import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../context/auth-context";
+import { useAIProvider, useUpdateAIProvider } from "../queries/admin";
 
 const adminSections = [
   {
@@ -45,6 +46,9 @@ export default function AdminLayout({ children }) {
   const { user, logout } = useAuth();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const providerQuery = useAIProvider();
+  const providerMutation = useUpdateAIProvider();
+  const provider = providerQuery.data?.data?.provider;
 
   const currentPage = adminSections.flatMap((section) => section.items)
     .find((item) => item.path === location.pathname)?.label || "Administration";
@@ -74,7 +78,38 @@ export default function AdminLayout({ children }) {
             <span className="vt-brand-mark" aria-hidden="true">V</span>
             <span>VocabTrainer</span>
           </Link>
-          <span className="vt-admin-workspace-label">Admin workspace</span>
+          <div className="vt-admin-provider-row">
+            <span className="vt-admin-workspace-label">Admin workspace</span>
+            {providerQuery.isPending ? (
+              <span className="vt-admin-provider-feedback" role="status">Loading AI provider…</span>
+            ) : providerQuery.isError ? (
+              <span className="vt-admin-provider-feedback is-error" role="alert">
+                Provider unavailable. <button type="button" onClick={() => providerQuery.refetch()}>Retry</button>
+              </span>
+            ) : (
+              <div className="vt-admin-provider-control">
+                <span className="vt-admin-provider-name">{provider === "openai" ? "OpenAI" : "Groq"}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  className="vt-admin-provider-switch"
+                  aria-label="Use OpenAI as the global AI provider"
+                  aria-checked={provider === "openai"}
+                  disabled={providerMutation.isPending}
+                  onClick={() => providerMutation.mutate(provider === "openai" ? "groq" : "openai")}
+                >
+                  <span />
+                </button>
+              </div>
+            )}
+          </div>
+          {providerMutation.isPending && <span className="vt-admin-provider-feedback" role="status">Saving provider…</span>}
+          {providerMutation.isSuccess && <span className="vt-admin-provider-feedback" role="status">Provider updated.</span>}
+          {providerMutation.isError && (
+            <span className="vt-admin-provider-feedback is-error" role="alert">
+              {providerMutation.error?.response?.data?.message || providerMutation.error.message}
+            </span>
+          )}
         </div>
 
         <nav className="vt-admin-nav" aria-label="Administration">

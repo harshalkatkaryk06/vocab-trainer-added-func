@@ -7,7 +7,7 @@ import { generateQuiz, saveQuizAttempt, getQuizAttempts } from "../controllers/q
 
 const router = express.Router();
 
-// Quiz generation hits OpenAI, so give it its own tighter limiter.
+// Quiz generation uses GenAI, so give it its own tighter limiter.
 const quizLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 30,

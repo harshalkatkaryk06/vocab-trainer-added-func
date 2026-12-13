@@ -48,7 +48,7 @@ export default function Privacy() {
         <Section title="4. Third-Party Services">
           <p>We share limited data with providers strictly to operate the Service:</p>
           <p><strong className="text-[#ededf2]">Google</strong> — for sign-in (OAuth).<br />
-          <strong className="text-[#ededf2]">OpenAI</strong> — the word you search is sent to generate definitions and quiz content.<br />
+          <strong className="text-[#ededf2]">OpenAI or Groq</strong> — the word you search is sent to the globally selected provider to generate definitions and quiz content.<br />
           <strong className="text-[#ededf2]">Email provider</strong> — to deliver transactional emails like password resets.<br />
           <strong className="text-[#ededf2]">Database hosting</strong> — your account and content are stored with our database host.</p>
           <p>These providers process data under their own privacy policies.</p>

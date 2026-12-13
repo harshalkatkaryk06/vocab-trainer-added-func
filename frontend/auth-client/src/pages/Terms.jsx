@@ -56,7 +56,7 @@ export default function Terms() {
         </Section>
 
         <Section title="7. Third-Party Services">
-          <p>The Service relies on third parties, including Google (sign-in), OpenAI (definitions and quiz content), and an email provider (transactional emails). Your use of those features is also subject to those providers’ terms.</p>
+          <p>The Service relies on third parties, including Google (sign-in), OpenAI or Groq (definitions and quiz content), and an email provider (transactional emails). Your use of those features is also subject to those providers’ terms.</p>
         </Section>
 
         <Section title="8. Disclaimer of Warranties">

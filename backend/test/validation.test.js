@@ -30,7 +30,7 @@ test("validation passes normalized, unknown-key-stripped Zod output to the handl
 test("production environment validation requires a production CORS origin and valid port", () => {
   const names = [
     "NODE_ENV", "PORT", "MONGO_URI", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET",
-    "GOOGLE_CLIENT_ID", "OPENAI_API_KEY", "BREVO_API_KEY", "BREVO_SENDER_EMAIL",
+    "GOOGLE_CLIENT_ID", "OPENAI_API_KEY", "GROQ_API_KEY", "BREVO_API_KEY", "BREVO_SENDER_EMAIL",
     "CLIENT_URL", "PROD_CLIENT_URL", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET",
     "RAZORPAY_WEBHOOK_SECRET",
   ];
@@ -65,7 +65,7 @@ test("production environment validation requires a production CORS origin and va
 test("runtime requires the payment database but not its migration-only direct URL", () => {
   const names = [
     "NODE_ENV", "PORT", "MONGO_URI", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET",
-    "GOOGLE_CLIENT_ID", "OPENAI_API_KEY", "BREVO_API_KEY", "BREVO_SENDER_EMAIL",
+    "GOOGLE_CLIENT_ID", "BREVO_API_KEY", "BREVO_SENDER_EMAIL",
     "CLIENT_URL", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
     "NEON_DATABASE_URL", "NEON_DATABASE_URL_DIRECT",
   ];
@@ -87,6 +87,8 @@ test("runtime requires the payment database but not its migration-only direct UR
     NEON_DATABASE_URL: "postgresql://db.example.invalid/vocabtrainer",
   });
   delete process.env.NEON_DATABASE_URL_DIRECT;
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.GROQ_API_KEY;
 
   try {
     assert.equal(validateEnv().NEON_DATABASE_URL_DIRECT, "");
@@ -103,7 +105,7 @@ test("runtime requires the payment database but not its migration-only direct UR
 test("webhook secret is optional only in development", () => {
   const names = [
     "NODE_ENV", "PORT", "MONGO_URI", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET",
-    "GOOGLE_CLIENT_ID", "OPENAI_API_KEY", "BREVO_API_KEY", "BREVO_SENDER_EMAIL",
+    "GOOGLE_CLIENT_ID", "BREVO_API_KEY", "BREVO_SENDER_EMAIL",
     "CLIENT_URL", "PROD_CLIENT_URL", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET",
     "RAZORPAY_WEBHOOK_SECRET", "NEON_DATABASE_URL", "NEON_DATABASE_URL_DIRECT",
   ];

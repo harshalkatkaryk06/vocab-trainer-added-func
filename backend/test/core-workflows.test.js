@@ -8,7 +8,9 @@ import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import AIUsage from "../src/models/AIUsage.js";
+import AuditLog from "../src/models/AuditLog.js";
 import AlertEvent from "../src/models/AlertEvent.js";
+import GenAISetting from "../src/models/GenAISetting.js";
 import Plan from "../src/models/Plan.js";
 import QuizAttempt from "../src/models/QuizAttempt.js";
 import Subscription from "../src/models/Subscription.js";
@@ -28,10 +30,31 @@ OAuth2Client.prototype.verifyIdToken = async function ({ idToken }) {
 };
 const originalFetch = globalThis.fetch;
 const sentEmails = [];
+const aiRequests = [];
+let mockAIStatus = 200;
 let requestCount = 0;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input);
   if (url.hostname === "127.0.0.1") return originalFetch(input, init);
+  if (url.hostname === "api.openai.com" || url.hostname === "api.groq.com") {
+    const body = JSON.parse(init.body);
+    aiRequests.push({ host: url.hostname, ...body });
+    if (mockAIStatus !== 200) {
+      return new Response(JSON.stringify({ error: { message: "simulated provider failure" } }), {
+        status: mockAIStatus, headers: { "Content-Type": "application/json" },
+      });
+    }
+    const content = body.messages[1].content.includes("\nWords:\n")
+      ? JSON.stringify({ results: [{ word: "lucid", wrongDefinitions: ["Wrong one", "Wrong two", "Wrong three"] }] })
+      : JSON.stringify({
+          word: "sonder", corrected: "sonder", type: "word", partOfSpeech: "noun",
+          primaryDefinition: "The feeling that others have lives as vivid as yours.",
+          pronunciation: "/ˈsɒndər/", pronunciationReadable: "son-der", examples: ["A test example."],
+        });
+    return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+  }
   if (url.hostname === "api.brevo.com") {
     sentEmails.push(JSON.parse(init.body));
     return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
@@ -74,6 +97,7 @@ const tokenFor = (user, role = user.role) =>
 const cookieFrom = (response) => response.headers.get("set-cookie")?.split(";")[0];
 const clearCollections = async () => Promise.all([
   AIUsage.deleteMany({}),
+  GenAISetting.deleteMany({}),
   AlertEvent.deleteMany({}),
   Plan.deleteMany({}),
   QuizAttempt.deleteMany({}),
@@ -86,7 +110,7 @@ before(async () => {
   mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   await mongoose.connect(mongo.getUri("vocabtrainer_test"));
   await Promise.all([
-    AIUsage.init(), AlertEvent.init(), Plan.init(), QuizAttempt.init(),
+    AIUsage.init(), AuditLog.init(), AlertEvent.init(), GenAISetting.init(), Plan.init(), QuizAttempt.init(),
     Subscription.init(), User.init(), Word.init(),
   ]);
   server = createServer(app);
@@ -97,6 +121,8 @@ before(async () => {
 beforeEach(async () => {
   await clearCollections();
   sentEmails.length = 0;
+  aiRequests.length = 0;
+  mockAIStatus = 200;
   googlePayloads.clear();
 });
 
@@ -298,6 +324,85 @@ test("unknown JWT roles are denied by admin middleware", async () => {
   assert.equal((await request("/api/v1/admin/users", { token: tokenFor(user) })).status, 403);
   const admin = await makeUser("admin");
   assert.equal((await request("/api/v1/admin/users", { token: tokenFor(admin) })).status, 200);
+});
+
+test("global AI provider is admin-controlled, persisted, audited, and used by vocabulary and quizzes", async () => {
+  const admin = await makeUser("admin");
+  const user = await makeUser();
+  const adminToken = tokenFor(admin);
+  const initial = await request("/api/v1/admin/genai-provider", { token: adminToken });
+  assert.equal((await initial.json()).data.provider, "openai");
+  assert.equal((await request("/api/v1/admin/genai-provider", { method: "PUT", body: { provider: "groq" } })).status, 401);
+  assert.equal((await request("/api/v1/admin/genai-provider", {
+    method: "PUT", token: tokenFor(user), body: { provider: "groq" },
+  })).status, 403);
+  assert.equal((await request("/api/v1/admin/genai-provider", {
+    method: "PUT", token: adminToken, body: { provider: "gemini" },
+  })).status, 400);
+  const oldGroqKey = process.env.GROQ_API_KEY;
+  delete process.env.GROQ_API_KEY;
+  assert.equal((await request("/api/v1/admin/genai-provider", {
+    method: "PUT", token: adminToken, body: { provider: "groq" },
+  })).status, 503);
+
+  const oldGroqModel = process.env.GROQ_MODEL;
+  const oldOpenAIKey = process.env.OPENAI_API_KEY;
+  process.env.GROQ_API_KEY = "test-groq-key";
+  process.env.GROQ_MODEL = "test-groq-model";
+  try {
+    const switched = await request("/api/v1/admin/genai-provider", {
+      method: "PUT", token: adminToken, body: { provider: "groq" },
+    });
+    assert.equal((await switched.json()).data.provider, "groq");
+    const persisted = await request("/api/v1/admin/genai-provider", { token: adminToken });
+    assert.equal((await persisted.json()).data.provider, "groq");
+
+    const word = await request("/api/v1/words/search", {
+      method: "POST", token: tokenFor(user), body: { word: "sonder" },
+    });
+    assert.equal(word.status, 200);
+    await Word.create({ userId: user._id, word: "lucid", primaryDefinition: "Clear and easy to understand." });
+    const quiz = await request("/api/v1/quiz/generate", {
+      method: "POST", token: tokenFor(user), body: { count: 1 },
+    });
+    assert.equal(quiz.status, 200);
+    assert.equal(aiRequests.length, 2);
+    assert.ok(aiRequests.every((call) => call.host === "api.groq.com" && call.model === "test-groq-model"));
+    assert.equal(await AuditLog.countDocuments({ action: "admin_update_genai_provider" }), 1);
+
+    delete process.env.OPENAI_API_KEY;
+    const missingCredential = await request("/api/v1/admin/genai-provider", {
+      method: "PUT", token: adminToken, body: { provider: "openai" },
+    });
+    assert.equal(missingCredential.status, 503);
+    assert.equal((await request("/api/v1/admin/genai-provider", { token: adminToken }).then((r) => r.json())).data.provider, "groq");
+    if (oldOpenAIKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = oldOpenAIKey;
+
+    const openAIUser = await makeUser();
+    const openAI = await request("/api/v1/admin/genai-provider", {
+      method: "PUT", token: adminToken, body: { provider: "openai" },
+    });
+    assert.equal(openAI.status, 200);
+    assert.equal((await request("/api/v1/words/search", {
+      method: "POST", token: tokenFor(openAIUser), body: { word: "sonder" },
+    })).status, 200);
+    assert.equal(aiRequests.at(-1).host, "api.openai.com");
+    mockAIStatus = 503;
+    const failedUser = await makeUser();
+    const failure = await request("/api/v1/words/search", {
+      method: "POST", token: tokenFor(failedUser), body: { word: "unlisted" },
+    });
+    assert.equal(failure.status, 500);
+    assert.ok(aiRequests.slice(-3).every((call) => call.host === "api.openai.com"));
+  } finally {
+    if (oldOpenAIKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = oldOpenAIKey;
+    if (oldGroqKey === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = oldGroqKey;
+    if (oldGroqModel === undefined) delete process.env.GROQ_MODEL;
+    else process.env.GROQ_MODEL = oldGroqModel;
+  }
 });
 
 test("admin user listings return bounded pages with a total count and no credential fields", async () => {

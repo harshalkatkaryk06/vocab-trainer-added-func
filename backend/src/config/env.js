@@ -32,7 +32,6 @@ const validateEnv = () => {
     "JWT_ACCESS_SECRET",
     "JWT_REFRESH_SECRET",
     "GOOGLE_CLIENT_ID",
-    "OPENAI_API_KEY",
     "BREVO_API_KEY",
     "BREVO_SENDER_EMAIL",
     "CLIENT_URL",
@@ -110,7 +109,10 @@ const validateEnv = () => {
     BREVO_API_KEY: process.env.BREVO_API_KEY,
     BREVO_SENDER_EMAIL: process.env.BREVO_SENDER_EMAIL,
     BREVO_SENDER_NAME: optionalString("BREVO_SENDER_NAME", "VocabTrainer"),
-    OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    OPENAI_API_KEY: optionalString("OPENAI_API_KEY"),
+    OPENAI_MODEL: optionalString("OPENAI_MODEL", "gpt-4o-mini"),
+    GROQ_API_KEY: optionalString("GROQ_API_KEY"),
+    GROQ_MODEL: optionalString("GROQ_MODEL", "qwen/qwen3.8-27b"),
     UNLIMITED_EMAILS: optionalString(
       "UNLIMITED_EMAILS",
       "harshalkatkar76@gmail.com"

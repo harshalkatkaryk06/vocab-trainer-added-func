@@ -389,6 +389,52 @@ button:enabled {
   font-weight: 600;
 }
 
+.vt-admin-provider-row,
+.vt-admin-provider-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.vt-admin-provider-name,
+.vt-admin-provider-feedback {
+  color: var(--vt-subtle);
+  font-size: 0.66rem;
+}
+
+.vt-admin-provider-feedback.is-error { color: #ff8f8f; }
+.vt-admin-provider-feedback button {
+  border: 0;
+  background: none;
+  color: var(--vt-ink);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.vt-admin-provider-switch {
+  width: 2rem;
+  height: 1.15rem;
+  padding: 0.12rem;
+  border: 1px solid var(--vt-border);
+  border-radius: 999px;
+  background: #454552;
+  cursor: pointer;
+}
+
+.vt-admin-provider-switch[aria-checked="true"] { background: #7568e8; }
+.vt-admin-provider-switch:disabled { cursor: wait; opacity: 0.6; }
+.vt-admin-provider-switch span {
+  display: block;
+  width: 0.78rem;
+  height: 0.78rem;
+  border-radius: 50%;
+  background: white;
+  transition: transform 120ms ease;
+}
+.vt-admin-provider-switch[aria-checked="true"] span { transform: translateX(0.78rem); }
+.vt-admin-provider-switch:focus-visible { outline: 2px solid #a59cff; outline-offset: 2px; }
+
 .vt-admin-nav {
   min-height: 0;
   flex: 1;

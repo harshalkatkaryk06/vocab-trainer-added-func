@@ -16,3 +16,8 @@ export const getAuditLogs = (params) =>
 
 export const getSecurityEvents = (params) =>
   api.get("/admin/security-events", { params });
+
+export const getAIProvider = () => api.get("/admin/genai-provider");
+
+export const updateAIProvider = (provider) =>
+  api.put("/admin/genai-provider", { provider });
