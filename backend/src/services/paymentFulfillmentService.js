@@ -243,8 +243,92 @@ export const reconcilePendingPaymentFulfillments = async () => {
   return { scanned: pending.length, fulfilled };
 };
 
-export const applyRefundWebhook = async ({ refundId, paymentId, amount, status }) =>
-  withTransaction(async (session) => {
+export const applyRefundWebhook = async ({ refundId, paymentId, amount, status }) => {
+  if (refundId || paymentId) {
+    const match = await query(
+      `SELECT r.id AS refund_row_id, r.status AS refund_status,
+              r.amount_minor_units AS refund_amount, r.razorpay_refund_id,
+              t.id, t.source_mongo_id, t.user_id, t.plan_id, t.subscription_id,
+              t.amount_minor_units, t.currency, t.status, t.razorpay_order_id,
+              t.razorpay_payment_id, t.paid_at, t.plan_snapshot, t.description,
+              t.metadata, t.created_at, t.updated_at
+       FROM refunds r JOIN transactions t ON t.id = r.transaction_id
+       WHERE ($1::text IS NOT NULL AND r.razorpay_refund_id = $1)
+          OR ($2::text IS NOT NULL AND r.razorpay_payment_id = $2
+              AND r.amount_minor_units = $3)
+       ORDER BY r.created_at DESC LIMIT 1`,
+      [refundId || null, paymentId || null, amount]
+    );
+    const refundRow = match.rows[0];
+    if (refundRow) {
+      if (!Number.isSafeInteger(amount) || amount <= 0 ||
+          amount !== Number(refundRow.refund_amount) ||
+          (paymentId && paymentId !== refundRow.razorpay_payment_id)) {
+        throw new ApiError("Refund details do not match the payment record", 400);
+      }
+      const nextStatus = refundRow.refund_status === "processed" ? "processed" : status;
+      const stateChanged = refundRow.refund_status !== nextStatus;
+      if (stateChanged || (refundId && !refundRow.razorpay_refund_id)) {
+        await query(
+          `UPDATE refunds SET status = $2,
+             razorpay_refund_id = COALESCE(razorpay_refund_id, $3), updated_at = NOW()
+           WHERE id = $1`,
+          [refundRow.refund_row_id, nextStatus, refundId || null]
+        );
+      }
+      if (nextStatus === "processed") {
+        await markNeonTransactionRefunded(refundRow.id);
+      }
+
+      const transaction = toNeonTransaction(refundRow);
+      transaction.refundId = refundId || refundRow.razorpay_refund_id;
+      transaction.refundAmount = amount;
+      transaction.refundStatus = nextStatus;
+      const request = await CancellationRequest.findOne({
+        $or: [
+          ...(refundId ? [{ razorpayRefundId: refundId }] : []),
+          { transactionId: refundRow.id },
+          ...(refundRow.source_mongo_id ? [{ transactionId: refundRow.source_mongo_id }] : []),
+        ],
+        status: { $in: ["approved", "completed"] },
+      }).sort({ createdAt: -1 });
+      let subscription = request
+        ? await Subscription.findById(request.subscriptionId)
+        : refundRow.subscription_id
+          ? await Subscription.findById(refundRow.subscription_id)
+          : null;
+
+      if (request && (stateChanged || request.refundStatus !== nextStatus)) {
+        request.refundStatus = nextStatus;
+        request.refundUpdatedAt = new Date();
+        if (refundId) request.razorpayRefundId = refundId;
+        if (nextStatus === "processed") {
+          request.status = "completed";
+          request.isOpen = false;
+        }
+        await request.save();
+      }
+      if (subscription && request && stateChanged) {
+        if (nextStatus === "failed") {
+          const unexpired = !subscription.expiryDate || subscription.expiryDate > new Date();
+          if (subscription.status === "cancelled" && unexpired) {
+            subscription.status = "active";
+            subscription.cancelledAt = null;
+            subscription.cancellationReason = null;
+            await subscription.save();
+          }
+        } else if (nextStatus === "processed" && subscription.status === "active") {
+          subscription.status = "cancelled";
+          subscription.cancelledAt = new Date();
+          subscription.cancellationReason = "Subscription refund processed";
+          await subscription.save();
+        }
+      }
+      return { transaction, cancellationRequest: request, subscription, stateChanged };
+    }
+  }
+
+  return withTransaction(async (session) => {
     let transaction = refundId
       ? await Transaction.findOne({ refundId }).session(session)
       : null;
@@ -325,3 +409,30 @@ export const applyRefundWebhook = async ({ refundId, paymentId, amount, status }
 
     return { transaction, cancellationRequest, subscription, stateChanged };
   });
+};
+
+const toNeonTransaction = (row) => ({
+  _id: row.source_mongo_id || row.id,
+  neon_id: row.id,
+  userId: row.user_id,
+  planId: row.plan_id,
+  subscriptionId: row.subscription_id,
+  amount: Number(row.amount_minor_units),
+  currency: row.currency,
+  status: row.status,
+  razorpayOrderId: row.razorpay_order_id,
+  razorpayPaymentId: row.razorpay_payment_id,
+  paidAt: row.paid_at,
+  planSnapshot: row.plan_snapshot || {},
+  createdAt: row.created_at,
+});
+
+const markNeonTransactionRefunded = async (transactionId) => {
+  await query(
+    `UPDATE transactions SET status = 'refunded', updated_at = NOW()
+     WHERE id = $1 AND status = 'paid'
+       AND (SELECT COALESCE(SUM(amount_minor_units), 0) FROM refunds
+            WHERE transaction_id = $1 AND status = 'processed') >= amount_minor_units`,
+    [transactionId]
+  );
+};

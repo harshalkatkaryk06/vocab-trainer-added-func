@@ -12,6 +12,12 @@ import {
 } from "../services/cancellationEmailService.js";
 import { ApiError } from "../utils/ApiError.js";
 import { createRazorpayRefund } from "../services/razorpayRefundService.js";
+import {
+  markTransactionRefundedIfFullyProcessed,
+  reserveRefund,
+  setRefundFailure,
+  setRefundGatewayId,
+} from "../services/neonRefundService.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import logger from "../config/logger.js";
 
@@ -288,7 +294,7 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
     throw new ApiError("Only open requests pending review can be approved.", 409);
   }
 
-  const { customer, transaction, subscription } = await getRequestContext(request);
+  const { customer, transaction, subscription, isNeonDb } = await getRequestContext(request);
   const refundAmount = request.refundSnapshot?.refundAmount;
   if (
     !Number.isSafeInteger(refundAmount) ||
@@ -336,20 +342,52 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
 
   if (refundAmount > 0) {
     let refund;
+    let refundAlreadyRecorded = false;
+    const idempotencyKey = `cancel_${request._id}`;
     try {
-      refund = await createRazorpayRefund({
-        paymentId: transaction.razorpayPaymentId,
-        idempotencyKey: `cancel_${request._id}`,
-        amount: refundAmount,
-        receipt: `cancel_${request._id}`,
-        notes: {
-          cancellationRequestId: request._id.toString(),
-          subscriptionId: subscription._id.toString(),
-          userId: request.userId.toString(),
-        },
-      });
+      if (isNeonDb) {
+        const reservation = await reserveRefund({
+          transactionId: transaction.neon_id,
+          idempotencyKey,
+          amount: refundAmount,
+          currency: transaction.currency || "INR",
+          reason: `Cancellation request ${request._id} approved`,
+          paymentId: transaction.razorpayPaymentId,
+        });
+        if (reservation.refund.razorpay_refund_id) {
+          refund = {
+            id: reservation.refund.razorpay_refund_id,
+            status: reservation.refund.status,
+          };
+          refundAlreadyRecorded = true;
+        } else if (!reservation.created) {
+          return res.status(202).json({
+            success: true,
+            message: "Refund is being processed or reconciled. Do not submit another request.",
+            data: { refundStatus: "pending" },
+          });
+        }
+      }
+      if (!refund) {
+        refund = await createRazorpayRefund({
+          paymentId: transaction.razorpayPaymentId,
+          idempotencyKey,
+          amount: refundAmount,
+          receipt: `cancel_${request._id}`,
+          notes: {
+            cancellationRequestId: request._id.toString(),
+            subscriptionId: subscription._id.toString(),
+            userId: request.userId.toString(),
+          },
+        });
+      }
       if (!refund?.id) {
         throw new Error("Razorpay did not return a refund reference.");
+      }
+      if (isNeonDb && !refundAlreadyRecorded) {
+        const refundStatus = refund.status === "failed" ? "failed" :
+          refund.status === "processed" ? "processed" : "pending";
+        await setRefundGatewayId(idempotencyKey, refund.id, refundStatus);
       }
     } catch (error) {
       logger.error(
@@ -358,6 +396,11 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
       const statusCode = Number(error.statusCode || error.status);
       const definitiveRejection =
         statusCode >= 400 && statusCode < 500 && ![408, 409].includes(statusCode);
+      if (isNeonDb && definitiveRejection) {
+        await setRefundFailure(idempotencyKey, error.message).catch((recordError) => {
+          logger.error(`Could not record failed refund reservation: ${recordError.message}`);
+        });
+      }
       throw new ApiError(
         definitiveRejection
           ? `Razorpay rejected the refund: ${error.message}`
@@ -368,6 +411,30 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
 
     const refundStatus = refund.status === "failed" ? "failed" :
       refund.status === "processed" ? "processed" : "pending";
+    if (isNeonDb) {
+      const currentRequest = await CancellationRequest.findById(request._id);
+      if (!currentRequest) throw new ApiError("Cancellation request disappeared during refund", 409);
+      currentRequest.razorpayRefundId = refund.id;
+      currentRequest.refundStatus = refundStatus;
+      currentRequest.refundUpdatedAt = new Date();
+      currentRequest.isOpen = false;
+      if (refundStatus === "processed") currentRequest.status = "completed";
+      await currentRequest.save();
+      request = currentRequest;
+
+      if (refundStatus !== "failed") {
+        subscription.status = "cancelled";
+        subscription.cancelledAt = new Date();
+        subscription.cancellationReason = `Cancellation request approved: ${request.reason}`;
+        await subscription.save();
+      }
+      if (refundStatus === "processed") {
+        await markTransactionRefundedIfFullyProcessed(transaction.neon_id);
+      }
+      transaction.refundId = refund.id;
+      transaction.refundAmount = refundAmount;
+      transaction.refundStatus = refundStatus;
+    } else {
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
@@ -419,7 +486,19 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
     } finally {
       await session.endSession();
     }
+    }
   } else {
+    if (isNeonDb) {
+      request.status = "completed";
+      request.isOpen = false;
+      await request.save();
+      subscription.status = "cancelled";
+      subscription.cancelledAt = new Date();
+      subscription.cancellationReason = `Cancellation request approved: ${request.reason}`;
+      await subscription.save();
+      transaction.refundAmount = 0;
+      transaction.refundReason = `Cancellation request ${request._id} approved with no refund`;
+    } else {
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
@@ -445,6 +524,7 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
       });
     } finally {
       await session.endSession();
+    }
     }
   }
 
