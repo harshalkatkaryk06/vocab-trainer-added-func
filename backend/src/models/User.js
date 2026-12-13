@@ -98,4 +98,7 @@ const userSchema = new mongoose.Schema(
   }
 );
 
+userSchema.index({ createdAt: -1, _id: -1 });
+userSchema.index({ role: -1, createdAt: -1, _id: -1 });
+
 export default mongoose.model("User", userSchema);

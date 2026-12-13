@@ -46,7 +46,7 @@ The backend serves the frontend statically in production, so both deploy togethe
 2. Create a new **Web Service** from the `backend/` directory
 3. Configure:
    - **Runtime**: Node
-   - **Build Command**: `npm install && npm run build` (if you add a build step) or `npm install`
+   - **Build Command**: Build the frontend so `frontend/auth-client/dist` exists, then install backend dependencies. From the repository root: `npm ci --prefix frontend/auth-client && npm run build --prefix frontend/auth-client && npm ci --prefix backend`.
    - **Start Command**: `npm start`
    - **Instance Type**: Select based on your needs
 
@@ -92,7 +92,7 @@ In the Render dashboard, add all environment variables from `.env.example` with 
 
 ## Frontend Deployment
 
-The frontend is built and served statically by the backend. No separate frontend deployment is needed:
+The backend package has no build script. Build the frontend and serve its generated files statically from the backend. No separate frontend deployment is needed:
 
 1. The build output (`frontend/auth-client/dist/`) is served by `express.static` in `backend/src/app.js`
 2. Build the frontend locally or in CI: `cd frontend/auth-client && npm run build`

@@ -1,5 +1,7 @@
 # VocabTrainer — Refund/Cancellation System: Final Summary
 
+> Historical implementation summary. Verify the current controller and model behavior before relying on the older route, status, or policy details below.
+
 ## Scope
 End-to-end subscription cancellation with Razorpay refund for paid plans.
 Customer "piyush" buys a plan, cancels via `/subscription/cancel`, gets a refund,

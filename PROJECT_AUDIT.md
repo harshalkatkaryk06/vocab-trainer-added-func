@@ -1,5 +1,7 @@
 # PROJECT AUDIT — VocabTrainer
 
+> Historical Stage 0 snapshot. Its implementation notes and repository path are not current; see [CODEBASE_AUDIT.md](CODEBASE_AUDIT.md) for the review against the present source tree.
+
 **Stage:** 0 — Complete Codebase Audit and Architecture Planning  
 **Status:** Audit complete. Application left unchanged and runnable.  
 **Repository:** `D:\New folder (2)\VocabTrainer` (git repo, branch `main`, clean working tree)

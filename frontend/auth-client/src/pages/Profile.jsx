@@ -1,18 +1,14 @@
-import { useState, useEffect } from "react";
-import { useAuth } from "../context/AuthContext";
+﻿import { useState } from "react";
+import { useAuth } from "../context/auth-context";
 import { useNavigate } from "react-router-dom";
+import { formatDateTime as fmtDate } from "../utils/formatDateTime";
 import {
   useMyCancelRequest,
   useMyEntitlement,
   usePaymentHistory,
 } from "../queries/subscriptions";
+import PaginationControls from "../components/PaginationControls";
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
-
-const fmtDate = (d) =>
-  new Date(d).toLocaleString(undefined, {
-    day: "numeric", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
 
 const fmtTimelineDate = (value) => {
   if (!value) return "Time not available";
@@ -38,7 +34,8 @@ export default function Profile() {
   const navigate = useNavigate();
   const entitlementQuery = useMyEntitlement(user?.id);
   const cancelRequestQuery = useMyCancelRequest(user?.id);
-  const paymentsQuery = usePaymentHistory(user?.id);
+  const [paymentPage, setPaymentPage] = useState(1);
+  const paymentsQuery = usePaymentHistory(user?.id, paymentPage);
 
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ username: "", email: "" });
@@ -53,13 +50,11 @@ export default function Profile() {
     cancelRequestQuery.error?.message || "";
 
   const payments = paymentsQuery.data?.data || [];
+  const paymentCount = paymentsQuery.data?.count || 0;
+  const paymentTotalPages = Math.max(1, Math.ceil(paymentCount / 10));
   const loadingPayments = paymentsQuery.isPending;
 
   const isGoogle = user?.provider === "google";
-
-  useEffect(() => {
-    if (user) setForm({ username: user.username || "", email: user.email || "" });
-  }, [user]);
 
   const startEdit = () => {
     setForm({ username: user.username || "", email: user.email || "" });
@@ -537,6 +532,15 @@ export default function Profile() {
               })}
             </div>
           )}
+          <div className="mt-5">
+            <PaginationControls
+              page={paymentPage}
+              totalPages={paymentTotalPages}
+              onPageChange={setPaymentPage}
+              disabled={paymentsQuery.isFetching}
+              label="Payment history pages"
+            />
+          </div>
         </section>
       </div>
     </main>

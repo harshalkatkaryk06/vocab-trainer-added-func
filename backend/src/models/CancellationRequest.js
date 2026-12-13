@@ -112,5 +112,7 @@ cancellationRequestSchema.index(
     partialFilterExpression: { isOpen: true },
   }
 );
+cancellationRequestSchema.index({ transactionId: 1, createdAt: -1 });
+cancellationRequestSchema.index({ createdAt: -1, _id: -1 });
 
 export default mongoose.model("CancellationRequest", cancellationRequestSchema);

@@ -8,19 +8,12 @@ import { validate, schemas } from "../validation/schemas.js";
 import {
   createOrder,
   verifyPayment,
-  razorpayWebhook,
   getPaymentHistory,
   getPaymentStatus,
   getAllPayments,
 } from "../controllers/paymentController.js";
 
 const router = express.Router();
-
-// Webhook — no auth (Razorpay calls it directly).
-// Raw-body middleware runs before JSON parsing for this route only,
-// preserving the original request bytes for signature verification.
-// Raw-body parsing is mounted in app.js before the global JSON parser.
-router.post("/webhook", razorpayWebhook);
 
 // All other payment routes require authentication.
 router.use(authMiddleware);

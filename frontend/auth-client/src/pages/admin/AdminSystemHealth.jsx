@@ -1,4 +1,4 @@
-import { useAuth } from "../../context/AuthContext";
+﻿import { useAuth } from "../../context/auth-context";
 import { useAdminSystemHealth } from "../../queries/subscriptions";
 
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
@@ -13,7 +13,7 @@ const StatCard = ({ label, value, subtitle, colorKey }) => {
   return (
     <div className="rounded-[20px] border-[0.5px] border-white/[0.07] bg-[#0f0f18] p-6">
       <div className="mb-3 flex items-center gap-2">
-        <div className="h-8 w-8 rounded-lg flex items-center justify-center bg-gradient-to-br {colors[colorKey]}">
+        <div className={`h-8 w-8 rounded-lg flex items-center justify-center bg-gradient-to-br ${colors[colorKey]}`}>
           <span className="text-white text-[11px]">
             {colorKey === "users" ? "👥" : colorKey === "subscriptions" ? "💳" : colorKey === "ai" ? "🤖" : "🚨"}
           </span>
@@ -81,3 +81,4 @@ export default function AdminSystemHealth() {
     </div>
   );
 }
+

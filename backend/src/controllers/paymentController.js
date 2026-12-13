@@ -1,4 +1,3 @@
-import crypto from "crypto";
 import Razorpay from "razorpay";
 import { query } from "../db/neon.js";
 import Subscription from "../models/Subscription.js";
@@ -6,7 +5,6 @@ import CancellationRequest from "../models/CancellationRequest.js";
 import Plan from "../models/Plan.js";
 import User from "../models/User.js";
 import {
-  activatePurchasedSubscription,
   findActivePurchasedSubscription,
 } from "../services/subscriptionService.js";
 import { calculateRefund } from "../services/refundService.js";
@@ -22,6 +20,15 @@ import {
   sendSubscriptionCancellationEmail,
 } from "../services/subscriptionEmailService.js";
 import { ApiError } from "../utils/ApiError.js";
+import { parsePagination } from "../utils/pagination.js";
+import {
+  verifyCheckoutSignature,
+  verifyWebhookSignature,
+} from "../utils/paymentSignatures.js";
+import {
+  applyRefundWebhook,
+  recordPaymentAndFulfill,
+} from "../services/paymentFulfillmentService.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import logger from "../config/logger.js";
 import { toMinorUnits } from "../utils/money.js";
@@ -56,116 +63,67 @@ const reqMeta = (req) => ({
   userAgent: req.get("User-Agent") || undefined,
 });
 
-/**
- * Fetch a transaction from NeonDB by Razorpay order ID.
- * Returns null if not found.
- */
-const getTransactionByOrderId = async (razorpayOrderId, userId) => {
-  const userFilter = userId ? "AND user_id = $2" : "";
-  const result = await query(
-    `SELECT id, source_mongo_id, user_id, plan_id, subscription_id,
-            amount_minor_units, currency, status, razorpay_order_id,
-            razorpay_payment_id, paid_at, welcome_email_sent_at,
-            subscription_activation_status, plan_snapshot, description,
-            metadata, created_at, updated_at
-     FROM transactions
-     WHERE razorpay_order_id = $1 ${userFilter}`,
-    userId ? [razorpayOrderId, userId.toString()] : [razorpayOrderId]
+const notifySubscriptionActivated = async ({
+  transaction,
+  subscription,
+  plan,
+  req,
+  action,
+}) => {
+  const user = await User.findById(transaction.userId);
+  if (!user) return;
+
+  const claim = await Transaction.findOneAndUpdate(
+    { _id: transaction._id, welcomeEmailSentAt: null },
+    { $set: { welcomeEmailSentAt: new Date() } },
+    { new: true }
   );
-  if (result.rows.length === 0) return null;
-  return result.rows[0];
-};
-
-/**
- * Fetch a transaction from NeonDB by Razorpay payment ID.
- * Returns null if not found.
- */
-const getTransactionByPaymentId = async (razorpayPaymentId) => {
-  if (!razorpayPaymentId) return null;
-  const result = await query(
-    `SELECT id, source_mongo_id, user_id, plan_id, subscription_id,
-            amount_minor_units, currency, status, razorpay_order_id,
-            razorpay_payment_id, paid_at, welcome_email_sent_at,
-            subscription_activation_status, plan_snapshot, description,
-            metadata, created_at, updated_at
-     FROM transactions
-     WHERE razorpay_payment_id = $1`,
-    [razorpayPaymentId]
-  );
-  if (result.rows.length === 0) return null;
-  return result.rows[0];
-};
-
-/**
- * Convert a NeonDB transaction row into the legacy Mongoose document shape
- * used by the rest of the application and API responses.
- */
-const toTransactionShape = (row) => {
-  if (!row) return null;
-  return {
-    id: row.id,
-    _id: row.source_mongo_id || row.id,
-    source_mongo_id: row.source_mongo_id,
-    neon_id: row.id,
-    userId: row.user_id,
-    planId: row.plan_id,
-    subscriptionId: row.subscription_id,
-    razorpayOrderId: row.razorpay_order_id,
-    razorpayPaymentId: row.razorpay_payment_id,
-    amount: Number(row.amount_minor_units),
-    currency: row.currency,
-    status: row.status,
-    planSnapshot: row.plan_snapshot || {},
-    description: row.description || "",
-    metadata: row.metadata || {},
-    paidAt: row.paid_at,
-    welcomeEmailSentAt: row.welcome_email_sent_at,
-    subscription_activation_status: row.subscription_activation_status,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-};
-
-/**
- * Fetch refunds for a given transaction from NeonDB.
- */
-const getRefundsForTransaction = async (transactionNeonId) => {
-  const result = await query(
-    `SELECT id, razorpay_refund_id, idempotency_key, amount_minor_units,
-            currency, status, reason, razorpay_payment_id,
-            metadata, created_at, updated_at
-     FROM refunds
-     WHERE transaction_id = $1
-     ORDER BY created_at DESC`,
-    [transactionNeonId]
-  );
-  return result.rows;
-};
-
-const activatePaidSubscription = async ({ transaction, transactionId, paymentId }) => {
-  try {
-    const plan = await Plan.findById(transaction.planId);
-    if (!plan) throw new ApiError("Plan not found for verified payment", 409);
-    const subscription = await activatePurchasedSubscription({
-      userId: transaction.userId,
-      plan,
-      paymentId,
-    });
-    await recordSubscriptionActivation(
-      transactionId,
-      "activated",
-      subscription._id.toString()
-    );
-    return { plan, subscription };
-  } catch (error) {
+  if (claim) {
     try {
-      await recordSubscriptionActivation(transactionId, "failed");
-    } catch (statusError) {
-      logger.error(
-        `Could not record failed subscription activation for transaction ${transactionId}: ${statusError.message}`
+      await sendSubscriptionWelcomeEmail({ user, plan, transaction, subscription });
+    } catch (error) {
+      await Transaction.updateOne(
+        { _id: transaction._id, welcomeEmailSentAt: claim.welcomeEmailSentAt },
+        { $set: { welcomeEmailSentAt: null } }
       );
+      logger.error(`Welcome email failed for subscription ${subscription._id}: ${error.message}`);
+      await logSecurityEvent({
+        type: "welcome_email_failed",
+        severity: "WARNING",
+        category: "payment",
+        title: "Welcome email failed",
+        description: `Welcome email failed for subscription ${subscription._id}: ${error.message}`,
+        userId: transaction.userId,
+        userEmail: user.email,
+        metadata: {
+          orderId: transaction.razorpayOrderId,
+          paymentId: transaction.razorpayPaymentId,
+          subscriptionId: subscription._id,
+        },
+        ...reqMeta(req),
+        notify: false,
+      });
     }
-    throw error;
+  }
+
+  if (action) {
+    await logAudit({
+      actorId: transaction.userId,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action,
+      targetType: "Subscription",
+      targetId: subscription._id,
+      targetEmail: user.email,
+      metadata: {
+        orderId: transaction.razorpayOrderId,
+        paymentId: transaction.razorpayPaymentId,
+        planId: transaction.planId,
+        amount: transaction.amount,
+        type: "purchase",
+      },
+      ...reqMeta(req),
+    });
   }
 };
 
@@ -299,217 +257,60 @@ export const verifyPayment = asyncHandler(async (req, res) => {
   const { razorpay_order_id, razorpay_payment_id, razorpay_signature } =
     req.body;
 
-  if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+  if (
+    typeof razorpay_order_id !== "string" ||
+    typeof razorpay_payment_id !== "string" ||
+    typeof razorpay_signature !== "string"
+  ) {
     throw new ApiError("Missing payment verification fields", 400);
   }
 
-  const secret = process.env.RAZORPAY_KEY_SECRET;
-  if (!secret || secret.includes("your_") || secret.includes("_here")) {
-    throw new ApiError("Payment verification is not configured", 500);
-  }
-
-  const transactionRow = await getTransactionByOrderId(
-    razorpay_order_id,
-    req.user.userId
-  );
-  if (!transactionRow) {
-    throw new ApiError("Transaction not found", 404);
-  }
-
-  const transaction = toTransactionShape(transactionRow);
-
-  // User ownership: order must belong to the authenticated user
-  if (transaction.userId !== req.user.userId.toString()) {
-    throw new ApiError("Transaction does not belong to the authenticated user", 403);
-  }
-
-  // Idempotency: already processed — only return success if the submitted
-  // payment ID matches the transaction's stored payment ID.
-  if (transaction.status === "paid") {
-    if (
-      !transaction.razorpayPaymentId ||
-      transaction.razorpayPaymentId !== razorpay_payment_id
-    ) {
-      await logSecurityEvent({
-        type: "payment_verification_failure",
-        severity: "WARNING",
-        userId: transaction.userId,
-        metadata: {
-          orderId: razorpay_order_id,
-          paymentId: razorpay_payment_id,
-          storedPaymentId: transaction.razorpayPaymentId,
-          reason: "payment_id_mismatch_on_duplicate_verify",
-        },
-        ...reqMeta(req),
-      });
-      throw new ApiError("Payment ID does not match the verified transaction", 409);
-    }
-    if (transaction.subscription_activation_status === "activated") {
-      return res.status(200).json({
-        success: true,
-        message: "Payment already processed",
-        data: transaction,
-      });
-    }
-  }
-
-  // Constant-time signature verification
-  if (!verifyPaymentSignature(razorpay_order_id, razorpay_payment_id, razorpay_signature, secret)) {
+  if (
+    !verifyCheckoutSignature(
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+      process.env.RAZORPAY_KEY_SECRET
+    )
+  ) {
     await logSecurityEvent({
       type: "payment_verification_failure",
       severity: "WARNING",
-      userId: transaction.userId,
       metadata: {
         orderId: razorpay_order_id,
-        paymentId: razorpay_payment_id,
         reason: "signature_mismatch",
       },
       ...reqMeta(req),
     });
-
     throw new ApiError("Payment verification failed", 400);
   }
 
-  // Fetch payment details from Razorpay SDK to verify amount/currency/status
-  let razorpayPayment;
-  try {
-    razorpayPayment = await retryRazorpayRead(() =>
-      getRazorpay().payments.fetch(razorpay_payment_id)
-    );
-  } catch (fetchError) {
-    logger.error(
-      `Razorpay payment fetch failed for ${razorpay_payment_id}: ${fetchError.message}`
-    );
-    // Do not mark failed if gateway is temporarily unreachable
-    throw new ApiError("Unable to verify payment with gateway. Please try again.", 502);
-  }
-
-  if (!razorpayPayment) {
-    throw new ApiError("Payment not found at gateway", 404);
-  }
-
-  // Verify payment matches the local transaction
-  const gatewayOrderId = razorpayPayment.order_id;
-  const gatewayPaymentId = razorpayPayment.id;
-  // Razorpay reports amount in minor units (paise for INR); NeonDB stores
-  // amount_minor_units in the same minor units — compare directly, no conversion.
-  const gatewayAmount = razorpayPayment.amount; // in minor units (paise)
-  const gatewayCurrency = razorpayPayment.currency;
-  const gatewayStatus = razorpayPayment.status;
-
-  if (gatewayOrderId !== razorpay_order_id) {
-    throw new ApiError("Payment order ID mismatch", 400);
-  }
-
-  if (gatewayPaymentId !== razorpay_payment_id) {
-    throw new ApiError("Payment ID mismatch", 400);
-  }
-
-  if (gatewayAmount !== transaction.amount) {
-    throw new ApiError("Payment amount mismatch", 400);
-  }
-
-  if (gatewayCurrency !== transaction.currency) {
-    throw new ApiError("Payment currency mismatch", 400);
-  }
-
-  if (gatewayStatus !== "captured") {
-    throw new ApiError("Payment not captured at gateway", 400);
-  }
-
-  await transitionPaymentToPaid(transactionRow.id, razorpay_payment_id);
-  const { plan, subscription } = await activatePaidSubscription({
-    transaction,
-    transactionId: transactionRow.id,
+  const result = await recordPaymentAndFulfill({
+    orderId: razorpay_order_id,
+    userId: req.user.userId,
     paymentId: razorpay_payment_id,
+    signature: razorpay_signature,
   });
-
-  // Claim the welcome email atomically in NeonDB
-  const claimed = await query(
-    `UPDATE transactions
-     SET welcome_email_sent_at = $1,
-         updated_at = $2
-     WHERE id = $3 AND welcome_email_sent_at IS NULL
-     RETURNING id`,
-    [new Date(), new Date(), transactionRow.id]
-  );
-
-  if (claimed.rows.length > 0) {
-    try {
-      const user = await User.findById(transaction.userId);
-      await sendSubscriptionWelcomeEmail({
-        user,
-        plan,
-        transaction,
-        subscription,
-      });
-      logger.info(
-        `Welcome email sent for subscription ${subscription._id} to user ${user.email}`
-      );
-    } catch (error) {
-      // Reset claim so a retry is possible
-      await query(
-        `UPDATE transactions
-         SET welcome_email_sent_at = NULL,
-             updated_at = $1
-         WHERE id = $2`,
-        [new Date(), transactionRow.id]
-      );
-      logger.error(
-        `Welcome email failed for subscription ${subscription._id}: ${error.message}`
-      );
-      await logSecurityEvent({
-        type: "welcome_email_failed",
-        severity: "WARNING",
-        category: "payment",
-        title: "Welcome email failed",
-        description: `Welcome email failed for subscription ${subscription._id}: ${error.message}`,
-        userId: transaction.userId,
-        userEmail: (await User.findById(transaction.userId)).email,
-        metadata: {
-          orderId: razorpay_order_id,
-          paymentId: razorpay_payment_id,
-          subscriptionId: subscription._id,
-        },
-        ...reqMeta(req),
-        notify: false,
-      });
-    }
-  }
-
-  await logAudit({
-    actorId: transaction.userId,
-    actorEmail: (await User.findById(transaction.userId)).email,
-    actorRole: (await User.findById(transaction.userId)).role,
-    action: "payment_activated_subscription",
-    targetType: "Subscription",
-    targetId: subscription._id,
-    targetEmail: (await User.findById(transaction.userId)).email,
-    metadata: {
-      orderId: razorpay_order_id,
-      paymentId: razorpay_payment_id,
-      planId: plan._id,
-      amount: transaction.amount,
-      type: "purchase",
-    },
-    ...reqMeta(req),
+  const { transaction, subscription } = result;
+  const plan = transaction.planSnapshot || await Plan.findById(transaction.planId).lean();
+  await notifySubscriptionActivated({
+    transaction,
+    subscription,
+    plan,
+    req,
+    action: result.didFulfill ? "payment_activated_subscription" : null,
   });
-
-  logger.info(
-    `Payment verified and subscription activated: ${razorpay_payment_id} for user ${transaction.userId}`
-  );
-
-  const updatedTransaction = toTransactionShape(
-    await getTransactionByOrderId(razorpay_order_id, req.user.userId)
-  );
 
   return res.status(200).json({
     success: true,
-    message: "Payment verified and subscription activated",
+    message: result.didFulfill
+      ? "Payment verified and subscription activated"
+      : "Payment already processed",
     data: {
-      transaction: updatedTransaction,
-      subscription,
-      plan,
+      transactionId: transaction._id,
+      subscriptionId: subscription._id,
+      status: transaction.status,
+      fulfillmentStatus: transaction.fulfillmentStatus,
     },
   });
 });
@@ -887,521 +688,139 @@ export const cancelSubscription = asyncHandler(async (req, res) => {
  */
 export const razorpayWebhook = asyncHandler(async (req, res) => {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
-
-  // Reject webhook if secret is missing
-  if (!secret || secret.includes("your_") || secret.includes("_here")) {
-    await logSecurityEvent({
-      type: "webhook_verification_failure",
-      severity: "CRITICAL",
-      metadata: {
-        reason: "webhook_secret_missing",
-        path: req.originalUrl,
-      },
-      ...reqMeta(req),
-    });
-    throw new ApiError("Webhook verification is not configured", 401);
+  if (!Buffer.isBuffer(req.body)) {
+    throw new ApiError("Webhook body must be raw JSON bytes", 400);
   }
+  if (!secret) throw new ApiError("Webhook verification is not configured", 503);
 
-  // Verify signature against raw body bytes
-  const signature = req.headers["x-razorpay-signature"];
+  const signature = req.get("X-Razorpay-Signature");
   if (!verifyWebhookSignature(req.body, signature, secret)) {
     await logSecurityEvent({
       type: "webhook_verification_failure",
       severity: "CRITICAL",
       metadata: {
-        reason: "invalid_webhook_signature",
+        reason: signature ? "invalid_webhook_signature" : "missing_webhook_signature",
         path: req.originalUrl,
       },
       ...reqMeta(req),
     });
-    throw new ApiError("Invalid webhook signature", 401);
+    throw new ApiError("Invalid webhook signature", signature ? 401 : 400);
   }
 
-  // Parse the raw body as JSON for event data
-  let payload;
+  let webhook;
   try {
-    payload = JSON.parse(req.body.toString());
-  } catch (parseError) {
-    logger.error(`Webhook payload parse failed: ${parseError.message}`);
-    return res.status(200).json({ success: true, received: true });
+    webhook = JSON.parse(req.body.toString("utf8"));
+  } catch {
+    throw new ApiError("Malformed webhook JSON", 400);
   }
 
-  const { event, payload: eventPayload } = payload;
-  const paymentEntity = eventPayload?.payment?.entity;
-  const orderEntity = eventPayload?.order?.entity;
+  const { event, payload } = webhook;
+  const paymentEntity = payload?.payment?.entity;
+  const orderEntity = payload?.order?.entity;
 
   logger.info(`Razorpay webhook: ${event}`);
 
-  // Webhook deduplication: claim the event atomically. Only one worker can
-  // process an event at a time.
-  //
-  // 1. Try to INSERT as 'processing'. If the event_id is unique, we win.
-  // 2. If the event already exists, atomically reclaim failed work or work
-  //    whose processing lease expired (allows safe recovery after a crash).
-  // 3. If neither INSERT nor reclaim returns a row, another worker holds the
-  //    claim ('processing') or it is already 'processed' — bail out.
-  const suppliedEventId = req.get("x-razorpay-event-id");
-  const eventId = suppliedEventId && suppliedEventId.length <= 100
-    ? suppliedEventId
-    : crypto.createHash("sha256").update(req.body).digest("hex");
-  const claim = await claimWebhookEvent({ eventId, eventType: event, payload });
-  if (!claim.claimed) {
-    // Event is either 'processing' (another worker) or 'processed' (done).
-    const existing = await query(
-      `SELECT processing_status FROM webhook_events WHERE event_id = $1`,
-      [eventId]
-    );
-    if (existing.rows.length > 0 && existing.rows[0].processing_status === "processed") {
-      return res.status(200).json({ success: true, received: true });
+  if (event === "payment.captured" || event === "order.paid") {
+    if (
+      orderEntity?.id &&
+      paymentEntity?.order_id &&
+      orderEntity.id !== paymentEntity.order_id
+    ) {
+      throw new ApiError("Webhook payment and order references do not match", 400);
     }
-    // Another worker is actively processing — bail out, do not process concurrently.
-    return res.status(200).json({ success: true, received: true });
-  }
+    const orderId = orderEntity?.id || paymentEntity?.order_id;
+    const paymentId = paymentEntity?.id;
+    const amount = paymentEntity?.amount ?? orderEntity?.amount;
+    const currency = paymentEntity?.currency ?? orderEntity?.currency;
+    if (!orderId || !paymentId || !Number.isSafeInteger(amount) || !currency) {
+      throw new ApiError("Webhook is missing payment details", 400);
+    }
 
-  try {
-    if (event === "payment.captured" || event === "order.paid") {
-      const orderId = orderEntity?.id || paymentEntity?.order_id;
-      const paymentId = paymentEntity?.id;
-
-      if (!orderId) {
-        await query(
-          `UPDATE webhook_events SET processing_status = 'processed', processed_at = NOW(), updated_at = NOW(), processing_started_at = NULL WHERE event_id = $1`,
-          [eventId]
-        );
-        return res.status(200).json({ success: true, received: true });
+    const result = await recordPaymentAndFulfill({
+      orderId,
+      paymentId,
+      amount,
+      currency,
+    });
+    const plan = result.transaction.planSnapshot ||
+      await Plan.findById(result.transaction.planId).lean();
+    await notifySubscriptionActivated({
+      ...result,
+      plan,
+      req,
+      action: result.didFulfill ? "webhook_subscription_activated" : null,
+    });
+  } else if (event === "payment.failed") {
+    const orderId = orderEntity?.id || paymentEntity?.order_id;
+    if (!orderId) throw new ApiError("Webhook is missing the order ID", 400);
+    const transaction = await Transaction.findOneAndUpdate(
+      { razorpayOrderId: orderId, status: { $in: ["created", "failed"] } },
+      { $set: { status: "failed" } },
+      { new: true }
+    );
+    if (!transaction) {
+      if (!(await Transaction.exists({ razorpayOrderId: orderId }))) {
+        throw new ApiError("Transaction not found for webhook", 404);
       }
+    } else {
+      await logSecurityEvent({
+        type: "payment_failure",
+        severity: "WARNING",
+        userId: transaction.userId,
+        metadata: { event, orderId, paymentId: paymentEntity?.id },
+        ...reqMeta(req),
+      });
+    }
+  } else if (event === "refund.processed" || event === "refund.failed") {
+    const refundEntity = payload?.refund?.entity;
+    if (!refundEntity?.id || !refundEntity.payment_id) {
+      throw new ApiError("Webhook is missing refund details", 400);
+    }
 
-      const transactionRow = await getTransactionByOrderId(orderId);
-      if (!transactionRow) {
-        await query(
-          `UPDATE webhook_events SET processing_status = 'processed', processed_at = NOW(), updated_at = NOW(), processing_started_at = NULL WHERE event_id = $1`,
-          [eventId]
-        );
-        return res.status(200).json({ success: true, received: true });
-      }
-
-      const transaction = toTransactionShape(transactionRow);
-
-      if (
-        transaction.status === "paid" &&
-        transaction.razorpayPaymentId !== paymentId
-      ) {
-        await logSecurityEvent({
-          type: "payment_verification_failure",
-          severity: "CRITICAL",
-          userId: transaction.userId,
-          metadata: { orderId, paymentId, reason: "duplicate_capture_payment_id_mismatch" },
-          ...reqMeta(req),
-        });
-        await query(
-          `UPDATE webhook_events SET processing_status = 'processed', processed_at = NOW(), updated_at = NOW(), processing_started_at = NULL WHERE event_id = $1`,
-          [eventId]
-        );
-        return res.status(200).json({ success: true, received: true });
-      }
-
-      if (
-        transaction.status === "paid" &&
-        transaction.subscription_activation_status === "activated"
-      ) {
-        await query(
-          `UPDATE webhook_events SET processing_status = 'processed', processed_at = NOW(), updated_at = NOW(), processing_started_at = NULL WHERE event_id = $1`,
-          [eventId]
-        );
-        return res.status(200).json({ success: true, received: true });
-      }
-
-      // Verify payment via Razorpay SDK before marking paid
-      if (paymentId) {
-        let razorpayPayment;
+    const result = await applyRefundWebhook({
+      refundId: refundEntity.id,
+      paymentId: refundEntity.payment_id,
+      amount: refundEntity.amount,
+      status: event === "refund.processed" ? "processed" : "failed",
+    });
+    if (result.stateChanged) {
+      const { transaction, cancellationRequest, subscription } = result;
+      const user = await User.findById(transaction.userId);
+      if (user) {
         try {
-        razorpayPayment = await retryRazorpayRead(() =>
-          getRazorpay().payments.fetch(paymentId)
-        );
-        } catch (fetchError) {
-          logger.error(
-            `Webhook: Razorpay payment fetch failed for ${paymentId}: ${fetchError.message}`
-          );
-          await query(
-            `UPDATE webhook_events SET processing_status = 'failed', last_error = $1, updated_at = NOW(), processing_started_at = NULL WHERE event_id = $2`,
-            [fetchError.message, eventId]
-          );
-          return res.status(503).json({ success: false, received: false });
-        }
-
-        if (
-          razorpayPayment &&
-          razorpayPayment.id === paymentId &&
-          razorpayPayment.order_id === orderId &&
-          razorpayPayment.status === "captured" &&
-          razorpayPayment.amount === transaction.amount &&
-          razorpayPayment.currency === transaction.currency
-        ) {
-          await transitionPaymentToPaid(transactionRow.id, paymentId);
-          const { plan, subscription } = await activatePaidSubscription({
+          await sendSubscriptionCancellationEmail({
+            user,
+            plan: { displayName: transaction.planSnapshot?.displayName || "Paid Plan" },
             transaction,
-            transactionId: transactionRow.id,
-            paymentId,
+            subscription,
+            refundAmount: transaction.refundAmount || 0,
+            refundId: transaction.refundId,
+            refundStatus: transaction.refundStatus,
           });
-          if (plan) {
-            const user = await User.findById(transaction.userId);
-
-            // Welcome email claiming
-            const claimed = await query(
-              `UPDATE transactions
-               SET welcome_email_sent_at = $1,
-                   updated_at = $2
-               WHERE id = $3 AND welcome_email_sent_at IS NULL
-               RETURNING id`,
-              [new Date(), new Date(), transactionRow.id]
-            );
-
-            if (claimed.rows.length > 0 && user) {
-              try {
-                await sendSubscriptionWelcomeEmail({
-                  user,
-                  plan,
-                  transaction,
-                  subscription,
-                });
-                logger.info(
-                  `Welcome email sent via webhook for subscription ${subscription._id} to user ${user.email}`
-                );
-              } catch (emailError) {
-                await query(
-                  `UPDATE transactions
-                   SET welcome_email_sent_at = NULL,
-                       updated_at = $1
-                   WHERE id = $2`,
-                  [new Date(), transactionRow.id]
-                );
-                logger.error(
-                  `Welcome email failed via webhook for subscription ${subscription._id}: ${emailError.message}`
-                );
-              }
-            }
-
-            await logAudit({
-              actorId: transaction.userId,
-              actorEmail: user ? user.email : "",
-              actorRole: user ? user.role : "",
-              action: "webhook_subscription_activated",
-              targetType: "Subscription",
-              targetId: subscription._id,
-              targetEmail: user ? user.email : "",
-              metadata: {
-                event,
-                orderId,
-                paymentId,
-                planId: plan._id,
-                amount: transaction.amount,
-                type: "purchase",
-              },
-              ...reqMeta(req),
-            });
-          }
-        } else {
-          logger.error(
-            `Webhook: Payment verification failed for ${paymentId} - order/amount/currency/status mismatch`
-          );
-          await query(
-            `UPDATE webhook_events SET processing_status = 'failed', last_error = $1, updated_at = NOW(), processing_started_at = NULL WHERE event_id = $2`,
-            ["payment_verification_failed", eventId]
-          );
-          return res.status(503).json({ success: false, received: false });
+        } catch (error) {
+          logger.error(`Refund notification failed for ${transaction._id}: ${error.message}`);
         }
-      }
-    } else if (event === "payment.failed") {
-      const orderId = orderEntity?.id || paymentEntity?.order_id;
-      const transactionRow = await getTransactionByOrderId(orderId);
-
-      if (transactionRow) {
-        const transition = await transitionPaymentToFailed(transactionRow.id);
-        if (transition?.changed) {
-          await logSecurityEvent({
-            type: "payment_failure",
-            severity: "WARNING",
-            userId: transactionRow.user_id,
-            metadata: { event, orderId, paymentId: paymentEntity?.id },
-            ...reqMeta(req),
-          });
-        }
-      }
-    } else if (event.startsWith("dispute.") || event.startsWith("payment.dispute.")) {
-      const dispute = eventPayload?.dispute?.entity;
-      const disputePaymentId = dispute?.payment_id || paymentEntity?.id;
-      const disputedTransaction = disputePaymentId
-        ? await getTransactionByPaymentId(disputePaymentId)
-        : null;
-      await query(
-        `INSERT INTO payment_audit_log (
-          event_id, event_type, transaction_id, user_id, previous_state,
-          new_state, metadata, created_at
-        ) VALUES ($1, $2, $3, $4, NULL, $5, $6, NOW())
-        ON CONFLICT (event_id) WHERE event_id IS NOT NULL DO NOTHING`,
-        [
-          eventId,
-          event,
-          disputedTransaction?.id || null,
-          disputedTransaction?.user_id || null,
-          JSON.stringify({ status: dispute?.status || event.split(".").at(-1) }),
-          JSON.stringify({
-            disputeId: dispute?.id || null,
-            paymentId: disputePaymentId || null,
-            amount: dispute?.amount ?? null,
-            reason: dispute?.reason || null,
-          }),
-        ]
-      );
-    } else if (event === "refund.processed" || event === "refund.failed") {
-      const refundEntity = eventPayload?.refund?.entity;
-      if (!refundEntity) {
-        await query(
-          `UPDATE webhook_events SET processing_status = 'processed', processed_at = NOW(), updated_at = NOW(), processing_started_at = NULL WHERE event_id = $1`,
-          [eventId]
-        );
-        return res.status(200).json({ success: true, received: true });
-      }
-
-      const refundId = refundEntity.id;
-      const paymentId = refundEntity.payment_id;
-      const refundStatus = event === "refund.processed" ? "processed" : "failed";
-      const refundAmount = refundEntity.amount;
-
-      let transactionRow = refundId
-        ? await query(
-            `SELECT id, source_mongo_id, user_id, plan_id, subscription_id,
-                    amount_minor_units, currency, status, razorpay_order_id,
-                    razorpay_payment_id, paid_at, welcome_email_sent_at,
-                    subscription_activation_status, plan_snapshot, description,
-                    metadata, created_at, updated_at
-             FROM transactions
-             WHERE id IN (
-               SELECT transaction_id FROM refunds WHERE razorpay_refund_id = $1
-             )`,
-            [refundId]
-          )
-        : null;
-
-      if (!transactionRow || transactionRow.rows.length === 0) {
-        if (paymentId) {
-          const byPayment = await getTransactionByPaymentId(paymentId);
-          if (byPayment) {
-            transactionRow = { rows: [byPayment] };
-          }
-        }
-      }
-
-      if (!transactionRow || transactionRow.rows.length === 0) {
-        await query(
-          `UPDATE webhook_events SET processing_status = 'processed', processed_at = NOW(), updated_at = NOW(), processing_started_at = NULL WHERE event_id = $1`,
-          [eventId]
-        );
-        return res.status(200).json({ success: true, received: true });
-      }
-
-      const transaction = toTransactionShape(transactionRow.rows[0]);
-
-      // Process refund idempotently. Track whether this request actually
-      // made a change (new insert or status transition) so side effects
-      // (audit, security event, alert) are not repeated on duplicate webhooks.
-      let refundChanged = false;
-
-      let existingRefund = refundId
-        ? await query(
-            `SELECT id, status, amount_minor_units FROM refunds WHERE razorpay_refund_id = $1`,
-            [refundId]
-          )
-        : { rows: [] };
-
-      // A refund webhook can arrive after Razorpay accepts the request but
-      // before the initiating request stores its refund ID. Attach it to the
-      // matching write-ahead reservation instead of counting it twice.
-      if (refundId && existingRefund.rows.length === 0) {
-        const reservation = await query(
-          `SELECT id FROM refunds
-           WHERE transaction_id = $1 AND razorpay_payment_id = $2
-             AND amount_minor_units = $3 AND status = 'pending'
-             AND razorpay_refund_id IS NULL
-           ORDER BY created_at LIMIT 1`,
-          [transaction.neon_id, paymentId, refundAmount]
-        );
-        if (reservation.rows.length) {
-          const linked = await query(
-            `UPDATE refunds SET razorpay_refund_id = $1, status = $2,
-               updated_at = NOW()
-             WHERE id = $3 AND razorpay_refund_id IS NULL
-             RETURNING id, status, amount_minor_units`,
-            [refundId, refundStatus, reservation.rows[0].id]
-          );
-          if (linked.rows.length) {
-            existingRefund = linked;
-            refundChanged = true;
-          }
-        }
-      }
-
-      if (existingRefund.rows.length > 0) {
-        const stored = existingRefund.rows[0];
-        // Only update if status actually changed (idempotent).
-        if (stored.status !== refundStatus) {
-          const updateResult = await query(
-            `UPDATE refunds
-             SET status = $1,
-                 amount_minor_units = COALESCE($2, amount_minor_units),
-                 updated_at = $3
-             WHERE id = $4 AND status <> 'processed'`,
-            [refundStatus, refundAmount ?? null, new Date(), stored.id]
-          );
-          refundChanged = (updateResult.rowCount ?? 0) > 0;
-        }
-        if (refundStatus === "failed" && refundChanged) {
-          const user = await User.findById(transaction.userId);
-          await logSecurityEvent({
-            type: "refund_failed",
-            severity: "WARNING",
-            userId: transaction.userId,
-            metadata: {
-              event,
-              orderId: transaction.razorpayOrderId,
-              paymentId,
-              refundId,
-              refundAmount,
-              type: "refund",
-            },
-            ...reqMeta(req),
-          });
-          await createAlert({
-            type: "cancellation_refund_failed",
-            category: "payment",
-            severity: "WARNING",
-            title: "Subscription refund failed",
-            description: `Refund ${refundId || ""} for transaction ${transaction.id} failed.`,
-            userId: transaction.userId,
-            ...reqMeta(req),
-            metadata: {
-              transactionId: transaction.id,
-              refundId,
-              refundAmount,
-            },
-            notify: false,
-          });
-        }
-      } else {
-        if (refundAmount > 0) {
-          const idempotencyKey = refundId
-            ? `razorpay:${refundId}`
-            : `webhook:${eventId}`;
-          const reservation = await reserveRefund({
-            transactionId: transaction.neon_id,
-            idempotencyKey,
-            amount: refundAmount,
-            currency: transaction.currency,
-            reason: null,
-            paymentId,
-          });
-          if (reservation.created) {
-            const finalized = await query(
-              `UPDATE refunds SET razorpay_refund_id = $1, status = $2, updated_at = NOW()
-               WHERE id = $3 AND status = 'pending'
-               RETURNING id`,
-              [refundId || null, refundStatus, reservation.refund.id]
-            );
-            refundChanged = finalized.rows.length > 0;
-          }
-        }
-      }
-
-      // Emit audit and side effects only when this request made a change.
-      if (refundChanged) {
-        await query(
-          `INSERT INTO payment_audit_log (
-            event_id, event_type, transaction_id, user_id, new_state, metadata, created_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, NOW())
-          ON CONFLICT (event_id) WHERE event_id IS NOT NULL DO NOTHING`,
-          [
-            eventId,
-            `refund.${refundStatus}`,
-            transaction.neon_id,
-            transaction.userId,
-            JSON.stringify({ refundId, status: refundStatus, amount: refundAmount }),
-            JSON.stringify({ paymentId, event }),
-          ]
-        );
-        if (refundStatus === "processed") {
-          await markTransactionRefundedIfFullyProcessed(transaction.neon_id);
-        }
-        const user = await User.findById(transaction.userId);
         await logAudit({
           actorId: transaction.userId,
-          actorEmail: user ? user.email : "",
-          actorRole: user ? user.role : "",
-          action:
-            refundStatus === "processed"
-              ? "webhook_refund_processed"
-              : "webhook_refund_failed",
-          targetType: "Transaction",
-          targetId: transaction.id,
-          targetEmail: user ? user.email : "",
+          actorEmail: user.email,
+          actorRole: user.role,
+          action: transaction.refundStatus === "processed"
+            ? "webhook_refund_processed"
+            : "webhook_refund_failed",
+          targetType: cancellationRequest ? "CancellationRequest" : "Transaction",
+          targetId: cancellationRequest?._id || transaction._id,
+          targetEmail: user.email,
           metadata: {
             event,
             orderId: transaction.razorpayOrderId,
-            paymentId,
-            refundId,
-            refundAmount,
-            type: "refund",
+            paymentId: transaction.razorpayPaymentId,
+            refundId: transaction.refundId,
+            refundAmount: transaction.refundAmount,
           },
           ...reqMeta(req),
         });
-
-        if (refundStatus === "failed") {
-          await logSecurityEvent({
-            type: "refund_failed",
-            severity: "WARNING",
-            userId: transaction.userId,
-            metadata: {
-              event,
-              orderId: transaction.razorpayOrderId,
-              paymentId,
-              refundId,
-              refundAmount,
-              type: "refund",
-            },
-            ...reqMeta(req),
-          });
-          await createAlert({
-            type: "cancellation_refund_failed",
-            category: "payment",
-            severity: "WARNING",
-            title: "Subscription refund failed",
-            description: `Refund ${refundId || ""} for transaction ${transaction.id} failed.`,
-            userId: transaction.userId,
-            ...reqMeta(req),
-            metadata: {
-              transactionId: transaction.id,
-              refundId,
-              refundAmount,
-            },
-            notify: false,
-          });
-        }
       }
     }
-
-    await query(
-      `UPDATE webhook_events SET processing_status = 'processed', processed_at = NOW(), updated_at = NOW(), processing_started_at = NULL WHERE event_id = $1`,
-      [eventId]
-    );
-  } catch (webhookError) {
-    logger.error(`Webhook processing error: ${webhookError.message}`);
-    await query(
-      `UPDATE webhook_events SET processing_status = 'failed', last_error = $1, updated_at = NOW(), processing_started_at = NULL WHERE event_id = $2`,
-      [webhookError.message, eventId]
-    );
-    if (webhookError.statusCode && webhookError.statusCode < 500) {
-      return res.status(200).json({ success: true, received: true });
-    }
-    return res.status(503).json({ success: false, received: false });
   }
 
   return res.status(200).json({ success: true, received: true });
@@ -1411,23 +830,22 @@ export const razorpayWebhook = asyncHandler(async (req, res) => {
  * GET /api/v1/payments/history — user's payment history from NeonDB
  */
 export const getPaymentHistory = asyncHandler(async (req, res) => {
-  const result = await query(
-    `SELECT id, source_mongo_id, user_id, plan_id, subscription_id,
-            amount_minor_units, currency, status, razorpay_order_id,
-            razorpay_payment_id, paid_at, welcome_email_sent_at,
-            subscription_activation_status, plan_snapshot, description,
-            metadata, created_at, updated_at
-     FROM transactions
-     WHERE user_id = $1
-     ORDER BY created_at DESC`,
-    [req.user.userId.toString()]
-  );
-
-  const transactions = result.rows.map(toTransactionShape);
+  const { page, limit, skip } = parsePagination(req.query, 20);
+  const filter = { userId: req.user.userId };
+  const [transactions, count] = await Promise.all([
+    Transaction.find(filter)
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Transaction.countDocuments(filter),
+  ]);
 
   return res.status(200).json({
     success: true,
-    count: transactions.length,
+    count,
+    page,
+    limit,
     data: transactions,
   });
 });
@@ -1458,21 +876,22 @@ export const getPaymentStatus = asyncHandler(async (req, res) => {
  * GET /api/v1/admin/payments — all payments (admin/super_admin) from NeonDB
  */
 export const getAllPayments = asyncHandler(async (req, res) => {
-  const result = await query(
-    `SELECT id, source_mongo_id, user_id, plan_id, subscription_id,
-            amount_minor_units, currency, status, razorpay_order_id,
-            razorpay_payment_id, paid_at, welcome_email_sent_at,
-            subscription_activation_status, plan_snapshot, description,
-            metadata, created_at, updated_at
-     FROM transactions
-     ORDER BY created_at DESC`
-  );
-
-  const transactions = result.rows.map(toTransactionShape);
+  const { page, limit, skip } = parsePagination(req.query, 50);
+  const [transactions, count] = await Promise.all([
+    Transaction.find({})
+      .populate("userId", "email")
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Transaction.countDocuments({}),
+  ]);
 
   return res.status(200).json({
     success: true,
-    count: transactions.length,
+    count,
+    page,
+    limit,
     data: transactions,
   });
 });

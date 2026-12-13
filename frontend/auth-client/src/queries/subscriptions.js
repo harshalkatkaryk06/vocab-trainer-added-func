@@ -16,10 +16,10 @@ import { fetchApiData } from "./apiData";
 export const subscriptionQueryKeys = {
   plans: ["subscriptionPlans"],
   entitlement: (userId) => ["subscriptionEntitlement", userId],
-  paymentHistory: (userId) => ["paymentHistory", userId],
+  paymentHistory: (userId, page) => page === undefined ? ["paymentHistory", userId] : ["paymentHistory", userId, page],
   cancelRequest: (userId) => ["myCancelRequest", userId],
   cancelPreview: (userId) => ["cancelPreview", userId],
-  quizAttempts: (userId) => ["quizAttempts", userId],
+  quizAttempts: (userId, page = 1) => ["quizAttempts", userId, page],
   adminPlans: (userId) => ["adminPlans", userId],
   adminSubscriptions: (userId, params) =>
     params === undefined
@@ -49,12 +49,13 @@ export function useMyEntitlement(userId) {
   });
 }
 
-export function usePaymentHistory(userId) {
+export function usePaymentHistory(userId, page = 1) {
   return useQuery({
-    queryKey: subscriptionQueryKeys.paymentHistory(userId),
-    queryFn: () => fetchApiData(getPaymentHistory),
+    queryKey: subscriptionQueryKeys.paymentHistory(userId, page),
+    queryFn: () => fetchApiData(() => getPaymentHistory({ page, limit: 10 })),
     enabled: Boolean(userId),
     staleTime: 2 * 60 * 1000,
+    placeholderData: (previousData) => previousData,
   });
 }
 
@@ -76,12 +77,13 @@ export function useCancelPreview(userId) {
   });
 }
 
-export function useQuizAttempts(userId) {
+export function useQuizAttempts(userId, page = 1) {
   return useQuery({
-    queryKey: subscriptionQueryKeys.quizAttempts(userId),
-    queryFn: () => fetchApiData(getQuizAttempts),
+    queryKey: subscriptionQueryKeys.quizAttempts(userId, page),
+    queryFn: () => fetchApiData(() => getQuizAttempts({ page, limit: 10 })),
     enabled: Boolean(userId),
     staleTime: 2 * 60 * 1000,
+    placeholderData: (previousData) => previousData,
   });
 }
 

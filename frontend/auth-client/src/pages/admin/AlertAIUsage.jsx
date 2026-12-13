@@ -1,6 +1,8 @@
-import { useState } from "react";
-import { useAuth } from "../../context/AuthContext";
+﻿import { useState } from "react";
+import { severityColor } from "./alertStyles";
+import { useAuth } from "../../context/auth-context";
 import { useAlerts, useResolveAlert } from "../../queries/alerts";
+import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
 import {
   MobileRecordCard,
   RecordDetailSheet,
@@ -11,22 +13,6 @@ import {
 
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
 
-const severityColor = (s) => {
-  switch (s) {
-    case "CRITICAL":
-      return "text-[#fb7185] bg-[#fb7185]/10 border-[#fb7185]/20";
-    case "WARNING":
-      return "text-[#f59e0b] bg-[#f59e0b]/10 border-[#f59e0b]/20";
-    default:
-      return "text-[#7c6cff] bg-[#7c6cff]/10 border-[#7c6cff]/20";
-  }
-};
-
-const fmtDate = (d) =>
-  new Date(d).toLocaleString(undefined, {
-    day: "numeric", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
 
 export default function AlertAIUsage() {
   const { user } = useAuth();
@@ -231,3 +217,4 @@ export default function AlertAIUsage() {
     </div>
   );
 }
+

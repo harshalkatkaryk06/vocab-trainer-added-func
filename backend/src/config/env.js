@@ -20,6 +20,10 @@ const optionalString = (name, fallback = "") => {
 
 const validateEnv = () => {
   const errors = [];
+  const nodeEnv = process.env.NODE_ENV || "development";
+  if (!["development", "test", "production"].includes(nodeEnv)) {
+    errors.push("NODE_ENV must be development, test, or production");
+  }
 
   // Required secrets / config (must be real values, not placeholders).
   // These are required for the application to start at all.
@@ -32,12 +36,12 @@ const validateEnv = () => {
     "BREVO_API_KEY",
     "BREVO_SENDER_EMAIL",
     "CLIENT_URL",
-    "NEON_DATABASE_URL",
-    "NEON_DATABASE_URL_DIRECT",
     "RAZORPAY_KEY_ID",
     "RAZORPAY_KEY_SECRET",
     "RAZORPAY_WEBHOOK_SECRET",
   ];
+
+  if (nodeEnv === "production") required.push("PROD_CLIENT_URL");
 
   for (const name of required) {
     try {
@@ -64,15 +68,33 @@ const validateEnv = () => {
     errors.push("CLIENT_URL is required");
   }
 
+  for (const name of ["CLIENT_URL", ...(nodeEnv === "production" ? ["PROD_CLIENT_URL"] : [])]) {
+    const value = process.env[name];
+    if (value) {
+      try {
+        const url = new URL(value);
+        if (!["http:", "https:"].includes(url.protocol) || url.origin !== value.replace(/\/$/, "")) {
+          errors.push(`${name} must be an HTTP(S) origin without a path`);
+        }
+      } catch {
+        errors.push(`${name} must be a valid HTTP(S) origin`);
+      }
+    }
+  }
+
+  if (process.env.PORT !== undefined) {
+    const port = Number(process.env.PORT);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      errors.push("PORT must be an integer between 1 and 65535");
+    }
+  }
+
   if (errors.length > 0) {
-    console.error("\n❌ Environment validation failed:");
-    errors.forEach((e) => console.error(`   - ${e}`));
-    console.error("   See .env.example for required values.\n");
-    process.exit(1);
+    throw new Error(`Environment validation failed: ${errors.join("; ")}. See .env.example for required values.`);
   }
 
   return {
-    NODE_ENV: optionalString("NODE_ENV", "development"),
+    NODE_ENV: nodeEnv,
     PORT: optionalString("PORT", "4000"),
     MONGO_URI: process.env.MONGO_URI,
     JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET,

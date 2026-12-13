@@ -190,6 +190,7 @@ export const googleLogin = asyncHandler(async (req, res) => {
   const payload = await verifyGoogleToken(idToken);
 
   const { sub: googleId, email, email_verified, name } = payload;
+  const normalizedEmail = email.toLowerCase();
 
   if (!email_verified) {
     await createAlert({
@@ -204,8 +205,6 @@ export const googleLogin = asyncHandler(async (req, res) => {
     });
     throw new ApiError("Google email not verified", 401);
   }
-
-  const normalizedEmail = email.toLowerCase();
 
   let user = await User.findOne({ googleId });
 
@@ -459,18 +458,18 @@ export const logoutUser = asyncHandler(async (req, res) => {
     path: "/api/v1/auth",
   });
 
-  if (loggedOutUser) {
-    await createAlert({
-      type: "logout",
-      category: "authentication",
-      severity: "INFO",
-      title: "User logged out",
-      description: `User ${loggedOutUser.email} logged out`,
-      userId: loggedOutUser._id,
-      userEmail: loggedOutUser.email,
-      ...reqMeta(req),
-    });
-  }
+  await createAlert({
+    type: "logout",
+    category: "authentication",
+    severity: "INFO",
+    title: "User logged out",
+    description: loggedOutUser
+      ? `User ${loggedOutUser.email} logged out`
+      : "A client requested logout",
+    userId: loggedOutUser?._id,
+    userEmail: loggedOutUser?.email,
+    ...reqMeta(req),
+  });
 
   return res.status(200).json({
     success: true,

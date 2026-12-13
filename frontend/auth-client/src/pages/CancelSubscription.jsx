@@ -1,7 +1,7 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/auth-context";
 import { submitCancelRequest } from "../api/subscriptions";
 import {
   subscriptionQueryKeys,
@@ -166,7 +166,7 @@ export default function CancelSubscription() {
   if (error && !preview) {
     return (
       <div className="flex min-h-[400px] flex-col items-center justify-center text-center">
-        <div className="mb-4 text-2xl text-[#fb7185]">⚠</div>
+        <div className="mb-4 text-2xl text-[#fb7185]" aria-hidden="true">!</div>
         <h2 className={`${SERIF} text-[24px] font-bold text-[#ededf2]`}>
           Unable to load
         </h2>
@@ -378,3 +378,4 @@ export default function CancelSubscription() {
     </div>
   );
 }
+

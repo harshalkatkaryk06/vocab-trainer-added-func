@@ -1,15 +1,10 @@
 {
   "type": "module",
   "scripts": {
-    "dev": "nodemon src/server.js",
+    "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "migrate": "node-pg-migrate --database-url-var NEON_DATABASE_URL_DIRECT up",
-    "migrate:payments": "node scripts/migratePayments.js",
-    "migrate:payments:dry-run": "node scripts/migratePayments.js --dry-run",
-    "payment:activation-index": "node scripts/ensurePurchaseReferenceIndex.js",
-    "migrate:plan-prices": "node scripts/migratePlanPrices.js",
-    "payments:reconcile": "node scripts/runPaymentReconciliation.js",
-    "test": "node --test src/tests/payments.test.js"
+    "seed:plans": "node scripts/seed-default-plans.js",
+    "test": "node test/run-tests.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -31,6 +26,9 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "mongodb-memory-server": "^12.0.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

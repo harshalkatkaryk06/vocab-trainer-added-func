@@ -46,7 +46,10 @@ const aiUsageEnforcer = async (req, res, next) => {
   } catch (error) {
     // Never block AI usage due to an internal enforcement error — log and pass through.
     console.error("AI usage enforcement error:", error.message);
-    next();
+    return res.status(503).json({
+      success: false,
+      message: "AI quota could not be verified. Please try again.",
+    });
   }
 };
 

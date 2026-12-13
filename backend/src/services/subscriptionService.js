@@ -4,8 +4,7 @@ import Transaction from "../models/Transaction.js";
 import AIUsage from "../models/AIUsage.js";
 import User from "../models/User.js";
 import logger from "../config/logger.js";
-import { toMinorUnits } from "../utils/money.js";
-import { query as neonQuery } from "../db/neon.js";
+import { ApiError } from "../utils/ApiError.js";
 
 /**
  * Subscription service — centralized plan and entitlement logic.
@@ -25,9 +24,10 @@ export const activatePurchasedSubscription = async ({
   userId,
   plan,
   paymentId,
+  session,
 }) => {
-  const revokeOlderSelfSwitches = async (purchaseDate) =>
-    Subscription.updateMany(
+  const revokeOlderSelfSwitches = async (purchaseDate) => {
+    const update = Subscription.updateMany(
       {
         userId,
         type: "manual",
@@ -42,12 +42,23 @@ export const activatePurchasedSubscription = async ({
         revocationReason: "superseded_by_purchase",
       }
     );
+    if (session) update.session(session);
+    return update;
+  };
 
-  const ensurePurchase = async (subscription) => {
-    await revokeOlderSelfSwitches(subscription.createdAt || subscription.startDate);
-    if (subscription.type !== "purchase") {
-      subscription.type = "purchase";
-      await subscription.save();
+  const lookup = Subscription.findOne({
+    purchaseReference: paymentId,
+  });
+  if (session) lookup.session(session);
+  const existing = await lookup;
+  if (existing) {
+    if (existing.userId.toString() !== userId.toString()) {
+      throw new ApiError("Payment is already linked to another account", 409);
+    }
+    await revokeOlderSelfSwitches(existing.createdAt || existing.startDate);
+    if (existing.type !== "purchase") {
+      existing.type = "purchase";
+      await existing.save();
     }
     return subscription;
   };
@@ -61,31 +72,28 @@ export const activatePurchasedSubscription = async ({
     startDate.getTime() + durationDays * 24 * 60 * 60 * 1000
   );
 
-  let subscription;
-  try {
-    subscription = await Subscription.create({
-      userId,
-      planId: plan._id,
-      planSnapshot: {
-        name: plan.name,
-        displayName: plan.displayName,
-        aiCalls: plan.aiCalls,
-        durationDays,
-        price: plan.price,
-        currency: plan.currency,
-      },
-      type: "purchase",
-      status: "active",
-      startDate,
-      expiryDate,
-      purchaseReference: paymentId,
-    });
-  } catch (error) {
-    if (error.code !== 11000) throw error;
-    subscription = await Subscription.findOne({ userId, purchaseReference: paymentId });
-    if (!subscription) throw error;
-  }
-  return ensurePurchase(subscription);
+  const subscriptionData = {
+    userId,
+    planId: plan._id,
+    planSnapshot: {
+      name: plan.name,
+      displayName: plan.displayName,
+      aiCalls: plan.aiCalls,
+      durationDays,
+      price: plan.price,
+      currency: plan.currency,
+    },
+    type: "purchase",
+    status: "active",
+    startDate,
+    expiryDate,
+    purchaseReference: paymentId,
+  };
+  const subscription = session
+    ? (await Subscription.create([subscriptionData], { session }))[0]
+    : await Subscription.create(subscriptionData);
+  await revokeOlderSelfSwitches(subscription.createdAt);
+  return subscription;
 };
 
 /** Find a paid active subscription, correcting legacy purchases recorded as manual. */
@@ -348,9 +356,11 @@ export const revokeSubscription = async (subscriptionId, revokedById, reason) =>
 };
 
 /** Get subscription history for a user. */
-export const getUserSubscriptions = async (userId) => {
+export const getUserSubscriptions = async (userId, { skip = 0, limit = 20 } = {}) => {
   return Subscription.find({ userId })
-    .sort({ createdAt: -1 })
+    .sort({ createdAt: -1, _id: -1 })
+    .skip(skip)
+    .limit(limit)
     .lean();
 };
 

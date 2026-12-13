@@ -1,5 +1,7 @@
 # SECURITY AUDIT — VocabTrainer
 
+> Historical Stage 0 snapshot. Some findings below predate the current validation, authorization, and sanitization code. See [CODEBASE_AUDIT.md](CODEBASE_AUDIT.md) for current verified findings. No secret values are reproduced there.
+
 **Stage:** 0 — Complete Codebase Audit and Architecture Planning  
 **Application:** VocabTrainer (backend + frontend)  
 **Scope:** All backend source, frontend source, configuration, and environment files in the repository.

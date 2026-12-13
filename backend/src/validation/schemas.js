@@ -1,14 +1,14 @@
 import { z } from "zod";
 
-const email = z.string().email("Invalid email address").trim().toLowerCase();
+const email = z.string().trim().toLowerCase().email("Invalid email address");
 const password = z
   .string()
   .min(8, "Password must be at least 8 characters long");
 const username = z
   .string()
+  .trim()
   .min(3, "Username must be at least 3 characters")
   .max(30, "Username must be at most 30 characters")
-  .trim()
   .toLowerCase();
 
 export const schemas = {
@@ -300,11 +300,19 @@ export const schemas = {
 export const validate = (schema) => {
   return (req, res, next) => {
     try {
-      schema.parse({
+      const parsed = schema.parse({
         body: req.body,
         params: req.params,
         query: req.query,
       });
+      if (parsed.body !== undefined) req.body = parsed.body;
+      if (parsed.params !== undefined) req.params = parsed.params;
+      if (parsed.query !== undefined) {
+        Object.defineProperty(req, "query", {
+          configurable: true,
+          value: parsed.query,
+        });
+      }
       next();
     } catch (err) {
       if (err instanceof z.ZodError) {

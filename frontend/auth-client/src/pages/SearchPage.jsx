@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import WordCard from "../components/WordCard";
 import { saveWord, searchWord } from "../api/words";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/auth-context";
 import { libraryQueryKey, useLibrary } from "../queries/library";
 
 const SUGGESTED_WORDS = [
@@ -63,7 +63,8 @@ const WORD_SPOTLIGHTS = [
 export default function Search() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const { data: library = [] } = useLibrary(user?.id);
+  const { data: libraryResponse } = useLibrary(user?.id);
+  const library = libraryResponse?.data;
   const [query, setQuery] = useState("");
   const [result, setResult] = useState(null);
   const [correctedFrom, setCorrectedFrom] = useState(null);
@@ -111,9 +112,9 @@ export default function Search() {
           const updatedAt = queryClient.getQueryState(queryKey)?.dataUpdatedAt;
           queryClient.setQueryData(
             queryKey,
-            (current) => current.some((item) => item._id === savedWord._id)
+            (current) => current.data.some((item) => item._id === savedWord._id)
               ? current
-              : [savedWord, ...current],
+              : { ...current, data: [savedWord, ...current.data] },
             { updatedAt }
           );
         } else {
@@ -135,24 +136,17 @@ export default function Search() {
   }, []);
 
   const savedWords = useMemo(
-    () => library.map((word) => word.word.toLowerCase()),
+    () => new Set((library ?? []).map((word) => word.word.toLowerCase())),
     [library]
   );
-  const availableWords = useMemo(
-    () => SUGGESTED_WORDS.filter((word) => !savedWords.includes(word)),
-    [savedWords]
-  );
-  const availableTrails = useMemo(
-    () => WORD_TRAILS.map((trail) => ({
-      ...trail,
-      words: trail.words.filter((word) => !savedWords.includes(word)),
-    })).filter((trail) => trail.words.length > 0),
-    [savedWords]
-  );
-  const wordSpotlight = useMemo(() => {
-    return WORD_SPOTLIGHTS.find((candidate) => !savedWords.includes(candidate.word))
-      ?? WORD_SPOTLIGHTS[0];
-  }, [savedWords]);
+  const availableWords = SUGGESTED_WORDS.filter((word) => !savedWords.has(word));
+  const availableTrails = WORD_TRAILS.map((trail) => ({
+    ...trail,
+    words: trail.words.filter((word) => !savedWords.has(word)),
+  })).filter((trail) => trail.words.length > 0);
+  const wordSpotlight = WORD_SPOTLIGHTS.find(
+    (candidate) => !savedWords.has(candidate.word)
+  ) ?? WORD_SPOTLIGHTS[0];
   const resultWord = result?.data?.word;
 
   return (
@@ -180,7 +174,7 @@ export default function Search() {
             ref={inputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Try a word you’ve been wondering about"
+            placeholder="Try a word you've been wondering about"
             autoComplete="off"
           />
           {query && (
@@ -308,3 +302,4 @@ export default function Search() {
     </main>
   );
 }
+

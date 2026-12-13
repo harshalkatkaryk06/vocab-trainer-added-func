@@ -22,12 +22,9 @@ export const createOrder = (planId) => api.post("/payments/order", { planId });
 export const verifyPayment = (payload) =>
   api.post("/payments/verify", payload);
 
-export const getPaymentStatus = (orderId) =>
-  api.get(`/payments/status/${encodeURIComponent(orderId)}`);
+export const getPaymentHistory = (params) => api.get("/payments/history", { params });
 
-export const getPaymentHistory = () => api.get("/payments/history");
-
-export const getAllPayments = () => api.get("/payments/admin/all");
+export const getAllPayments = (params) => api.get("/payments/admin/all", { params });
 
 export const getAllPlansAdmin = () => api.get("/admin/subscriptions/plans");
 
@@ -47,8 +44,8 @@ export const getMyCancelRequest = () =>
 export const submitCancelRequest = (payload) =>
   api.post("/subscriptions/cancel", payload);
 
-export const getCancellationRequests = () =>
-  api.get("/subscriptions/cancellation-requests");
+export const getCancellationRequests = (params) =>
+  api.get("/subscriptions/cancellation-requests", { params });
 
 export const getAdminCancellationRequests = (params) =>
   api.get("/admin/cancellation-requests", { params });

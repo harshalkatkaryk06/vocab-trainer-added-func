@@ -1,6 +1,6 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/auth-context";
 import {
   approveCancellationRequest,
   rejectCancellationRequest,
@@ -113,6 +113,9 @@ export default function CancellationRequests() {
         }),
         queryClient.invalidateQueries({
           queryKey: adminQueryKeys.payments(user?.id),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: adminQueryKeys.cancellationRequests(user?.id),
         }),
         queryClient.invalidateQueries({
           queryKey: subscriptionQueryKeys.adminSubscriptions(user?.id),

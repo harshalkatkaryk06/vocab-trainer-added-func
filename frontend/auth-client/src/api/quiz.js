@@ -7,4 +7,4 @@ export const generateQuiz = (count) => api.post("/quiz/generate", { count });
 export const saveQuizAttempt = (attempt) => api.post("/quiz/attempts", attempt);
 
 // GET /api/v1/quiz/attempts -> user's saved attempts
-export const getQuizAttempts = () => api.get("/quiz/attempts");
+export const getQuizAttempts = (params) => api.get("/quiz/attempts", { params });

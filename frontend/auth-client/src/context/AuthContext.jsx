@@ -1,5 +1,6 @@
-import { createContext, useState, useEffect, useContext, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { queryClient } from "../queryClient";
+import { AuthContext } from "./auth-context";
 import {
   loginUser,
   registerUser,
@@ -14,9 +15,6 @@ import {
   setTokenRefreshedHandler,
   setAuthFailureHandler,
 } from "../api/axios";
-
-export const AuthContext = createContext(null);
-export const useAuth = () => useContext(AuthContext);
 
 const normalizeUser = (user) => {
   if (!user || typeof user !== "object") return null;
@@ -42,16 +40,16 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
   const timerRef = useRef(null);
 
-  const clearRefreshTimer = () => {
+  const clearRefreshTimer = useCallback(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-  };
+  }, []);
 
   // PROACTIVE: refresh shortly before the access token expires.
   // Skew is adaptive so very short-lived tokens don't cause a tight loop.
-  const scheduleProactiveRefresh = (token) => {
+  const scheduleProactiveRefresh = useCallback((token) => {
     clearRefreshTimer();
     const expMs = getExpiryMs(token);
     if (!expMs) return;
@@ -69,7 +67,7 @@ export const AuthProvider = ({ children }) => {
       // If this fails, the reactive interceptor / onAuthFailure handles it.
       refreshAccessToken().catch(() => {});
     }, delay);
-  };
+  }, [clearRefreshTimer]);
 
   useEffect(() => {
     // Register hooks BEFORE bootstrapping so the first refresh schedules itself.
@@ -89,7 +87,7 @@ export const AuthProvider = ({ children }) => {
         await refreshAccessToken(); // sets token + schedules via onTokenRefreshed
         const me = await getMe();
         if (me.data.success) setUser(normalizeUser(me.data.user));
-      } catch (_) {
+      } catch {
         setAccessToken(null);
         setUser(null);
       } finally {
@@ -102,7 +100,7 @@ export const AuthProvider = ({ children }) => {
       setTokenRefreshedHandler(null);
       setAuthFailureHandler(null);
     };
-  }, []);
+  }, [clearRefreshTimer, scheduleProactiveRefresh]);
 
   const login = async (email, password, remember = true) => {
     const res = await loginUser({ email, password, remember });
@@ -136,7 +134,8 @@ export const AuthProvider = ({ children }) => {
   const logout = async () => {
     try {
       await logoutUser();
-    } catch (_) {
+    } catch {
+      // Clear local state even if the logout request fails.
     } finally {
       clearRefreshTimer();
       queryClient.clear();

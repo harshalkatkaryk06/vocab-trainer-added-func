@@ -1,5 +1,5 @@
-import { Link } from "react-router-dom";
-import { useAuth } from "../../context/AuthContext";
+﻿import { Link } from "react-router-dom";
+import { useAuth } from "../../context/auth-context";
 import {
   useAdminUsers,
   useAdmins,
@@ -118,3 +118,4 @@ export default function AdminOverview() {
     </div>
   );
 }
+

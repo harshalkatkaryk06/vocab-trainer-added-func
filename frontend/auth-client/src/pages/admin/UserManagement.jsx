@@ -1,9 +1,10 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { changeUserRole } from "../../api/admin";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/auth-context";
 import { adminQueryKeys, useAdminUsers } from "../../queries/admin";
 import { subscriptionQueryKeys } from "../../queries/subscriptions";
+import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
 import {
   MobileRecordCard,
   RecordDetailSheet,
@@ -11,6 +12,7 @@ import {
   DetailField,
   DetailActions,
 } from "../../components/admin/MobileRecordCard";
+import PaginationControls from "../../components/PaginationControls";
 
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
 
@@ -25,17 +27,13 @@ const roleBadge = (role) => {
   }
 };
 
-const fmtDate = (d) =>
-  new Date(d).toLocaleString(undefined, {
-    day: "numeric", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
-
 export default function UserManagement() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const usersQuery = useAdminUsers(user?.id);
+  const [page, setPage] = useState(1);
+  const usersQuery = useAdminUsers(user?.id, page);
   const users = usersQuery.data?.data || [];
+  const totalPages = Math.max(1, Math.ceil((usersQuery.data?.count || 0) / 50));
   const loading = usersQuery.isPending;
   const [saving, setSaving] = useState(null);
   const [selectedUser, setSelectedUser] = useState(null);
@@ -45,7 +43,7 @@ export default function UserManagement() {
     setSaving(id);
     try {
       await changeUserRole(id, newRole);
-      queryClient.setQueryData(adminQueryKeys.users(user?.id), (current) => ({
+      queryClient.setQueryData(adminQueryKeys.users(user?.id, page), (current) => ({
         ...current,
         data: current.data.map((u) => (u._id === id ? { ...u, role: newRole } : u)),
       }));
@@ -163,6 +161,8 @@ export default function UserManagement() {
           <p className="text-[#9a9aae]">No users found.</p>
         </div>
       )}
+
+      <PaginationControls page={page} totalPages={totalPages} onPageChange={setPage} label="User pages" />
 
       <RecordDetailSheet
         isOpen={!isDesktop() && selectedUser !== null}
