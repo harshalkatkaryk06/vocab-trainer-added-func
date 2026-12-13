@@ -1,87 +1,73 @@
-# VocabTrainer codebase audit
+﻿# VocabTrainer second-review audit
 
-**Review date:** 2026-12-13  
-**Scope:** Current backend, frontend, package manifests and lockfiles, tests, and project documentation.  
-**Status:** Audit and low-risk cleanup complete. Payment, authentication, environment-secret, and dependency-upgrade risks are documented for a separately reviewed change.
+**Review date:** 2026-12-13
+**Scope:** Current Git worktree, backend/frontend project source, package manifests and lockfiles, npm audit output, lint and production build.
+**Status:** Focused simplification review complete. Prior cleanup findings were not repeated. This pass removed the remaining duplicate formatter and unnecessary render-only memoization. No payment, authentication, authorization, or financial behavior changed.
 
-## Architecture verified
+## Current architecture and boundaries
 
-- The frontend is React 19 with Vite, Tailwind, React Router, React Query, and a shared Axios client. `App.jsx` owns routes; `AuthContext.jsx` owns session state. Google OAuth is provided at the app entry point.
-- The backend is Express 5 with Mongoose and MongoDB. Routes apply authentication, role checks, and Zod request validation before controllers. There is no PostgreSQL driver, connection, schema, or query code in this repository.
-- Vocabulary and quiz generation call OpenAI. Subscription, payment, cancellation, and refund records use MongoDB models; Razorpay order/payment operations and signed webhooks live in the payment controller. Admin and alert routes use role middleware and retain audit/security event models.
-- The backend serves `frontend/auth-client/dist`. The frontend must be built before deployment; the backend package has no build script.
+- Frontend: React 19, Vite, React Router, React Query, shared Axios API client. The SPA route tree is in `frontend/auth-client/src/App.jsx`; auth session state and refresh integration are in `context/AuthContext.jsx` and `api/axios.js`.
+- Backend: Express 5, Mongoose/MongoDB, Zod validation. Route middleware applies authentication, roles, and request validation before controllers. Payment/subscription/refund state and Razorpay webhooks use MongoDB records.
+- PostgreSQL is not present in package manifests or implemented source paths; the application currently uses MongoDB/Mongoose.
+- The current source inventory has 114 JS/JSX/CSS files and 19,821 lines across `backend/src` and `frontend/auth-client/src` (measured consistently from `HEAD` and the worktree). This is 113 files / 19,874 lines at `HEAD` versus 114 files / 19,821 lines now: one shared helper and 53 fewer source lines. The five previously changed frontend files reviewed were `AuthContext.jsx`, `main.jsx`, `AdminWords.jsx`, `admin/AdminCreatePlan.jsx`, and `admin/AdminSystemHealth.jsx`; dead bindings/imports are removed, `AdminWords` renders its banner conditionally without a nested component, and the health gradient uses the mapped class. No unintended behavior change was found.
 
-## Phase A — findings
+## Current review findings
 
-### High priority
+| Priority | Location | Finding and evidence | Action / risk |
+|---|---|---|---|
+| High | `backend/src/controllers/paymentController.js`, `verifyPayment` | Existing payment record lookup/early-return behavior may disclose a transaction record by order ID before signature checks. | Separate payment-security task: bind reads to owner and define minimal idempotent response. Requires authorization and payment regression tests. Not changed here. |
+| High | `backend/src/app.js`, payment webhook handler | Existing webhook path parses JSON and verifies a serialized object rather than preserving original provider bytes. | Separate payment-security task: verify original raw bytes, with signed captured/refund fixtures, invalid signatures, and idempotency tests. Not changed here. |
+| High | package lockfiles | Fresh `npm audit` reports 9 backend and 17 frontend vulnerable package entries. Package-by-package versions and paths are in [DEPENDENCY_VULNERABILITY_ASSESSMENT.md](DEPENDENCY_VULNERABILITY_ASSESSMENT.md). | Targeted dependency patch work requires compatibility and regression checks. No versions changed. |
+| Medium | `frontend/auth-client/src/context/AuthContext.jsx` | Current lint reports two Fast Refresh export errors (`AuthContext` and `useAuth` exported alongside provider) and one effect dependency warning for `scheduleProactiveRefresh`. | Splitting exports or changing effect dependencies adds auth-session scope and is deferred. Do not suppress rules. |
+| Low | `frontend/auth-client/src/App.jsx`; Vite production build | All page modules are eager imports. Current minified JS is 544.94 kB (145.38 kB gzip), triggering Vite's 500 kB raw chunk warning. | No route splitting applied: gzip size is moderate and no measured startup bottleneck is available. Lazy routes would introduce loading boundaries and need route/UI smoke tests. |
+| Low | `backend/src/utils/asyncHandler.js` and controller modules | All inspected usages wrap async controller functions. Express 5 automatically forwards rejected promises returned by handlers to `next`. | The wrapper is redundant for ordinary returned async functions, but deleting it spans auth/payment/subscription controllers. Defer until route error tests cover thrown errors, rejected non-Error values, and error-response behavior. |
+| Low | `backend/.gitignore`; `backend/node_modules` | The ignore rule is present in `HEAD`. The Git index initially contained 6,503 staged generated package paths not present in `HEAD`. | Cleared those staged generated paths; restored the local install from the lockfile. Verified the ignore rule and that the working index contains no backend `node_modules` files. |
+| Low | Admin alert screens | Six files duplicated the same severity-to-class switch with identical output for CRITICAL, WARNING, and default. | Moved it to `pages/admin/alertStyles.js`; retained each exact class string. Frontend build passed. |
+| Low | `frontend/auth-client/src/pages/admin/SecurityEvents.jsx` | It retained a local date formatter identical to `utils/formatDateTime.js`. | Reused the shared formatter; locale options and output remain the same. |
+| Low | `frontend/auth-client/src/pages/SearchPage.jsx` | Three `useMemo` calls wrapped small values used only during the same render. Membership checks used array `includes` against saved words. | Kept a memoized Set derived from the library; used native `Set.has` and direct derivation for render-only suggestions, trails, and spotlight. No child relies on referential identity. |
 
-| Priority | Location | Finding and evidence | Recommended action | Benefit and change risk |
-|---|---|---|---|---|
-| High | `backend/src/controllers/paymentController.js`, `verifyPayment` | The lookup uses `razorpayOrderId` without the authenticated user ID. The `paid` early return happens before signature validation and returns the transaction document. A signed-in user who knows another order ID can retrieve its payment record. | Bind the lookup to the requesting user and define a minimal idempotent response; add authorization tests before changing this financial endpoint. | Closes a payment-record ownership gap. Changes affect payment verification and require focused regression tests. |
-| High | `backend/src/app.js`; `backend/src/controllers/paymentController.js`, `razorpayWebhook` | `express.json()` parses the body without preserving raw bytes; webhook verification hashes `JSON.stringify(req.body)`. Razorpay signs the original request bytes, so whitespace or serialization differences can reject a valid webhook. | Verify the provider signature against the original raw request body and test captured/failed/refund events with signed fixtures. | Restores reliable webhook verification without weakening signatures. Middleware ordering and webhook idempotency make this payment-sensitive. |
-| High | `backend/package-lock.json`; `frontend/auth-client/package-lock.json` | `npm audit` reported 9 backend advisories (3 critical, 3 high, 3 moderate) and 17 frontend advisories (1 critical, 11 high, 5 moderate). Findings include MongoDB driver/proxy address, Axios, React Router, Vite, and Zod. `npm audit fix --dry-run` proposed dozens of transitive updates; no versions were changed. | Review and apply targeted security updates in a separate change, prioritizing patched versions within existing ranges and validating database, auth, build, and payment flows. | Reduces known dependency exposure. Lockfile updates can change database, auth, and request behavior; avoid a blind bulk update. |
+## Financial and security work explicitly deferred
 
-### Medium / low priority
+No changes were made to payment verification, webhook verification, auth/session behavior, authorization, refund calculations, cancellation rules, subscription transitions, database schemas, or financial business logic.
 
-| Priority | Location | Finding and evidence | Recommended action | Benefit and change risk |
-|---|---|---|---|---|
-| Medium | `backend/src/utils/asyncHandler.js`; controller modules | Controllers wrap async handlers with a promise-to-`next` wrapper, while the installed Express 5 runtime forwards rejected handler promises automatically. | Consider removing the wrapper in small groups after route-level error tests; preserve the custom global error response. | Removes a redundant layer. Broad changes include payment/auth controllers and can alter error behavior if any handler does not return its promise. |
-| Medium | `backend/src/controllers/paymentController.js` (846 lines), `subscriptionController.js` (626), `authController.js` (522) | These controllers contain multiple closely related workflows and are difficult to review as single units. Payment logic includes atomic claims, webhook handling, refunds, and audit events. | Split only when a focused behavior change or tests justify it; keep ownership and idempotency explicit. | Improves reviewability. Untargeted extraction could break financial state transitions or API contracts. |
-| Medium | Frontend and backend test setup | The frontend has build/lint scripts but no automated test script. The backend has no test/lint scripts; the refund calculation is a standalone check. Email scripts send real messages, and no automated OAuth, MongoDB, Razorpay, or webhook integration suite is present. | Add isolated tests around authorization and payment transitions before modifying those paths; make live email checks opt-in and clearly separated from unit tests. | Enables safe regression work. External workflows were not verified in this review. |
-| Medium | `frontend/auth-client/src/App.jsx`; production build | All page modules are imported eagerly; Vite reports a 547.60 kB minified JS chunk, over its 500 kB warning threshold. | Consider lazy-loading admin pages if startup performance is a measured concern. | Reduces initial transfer for users who do not visit admin pages. Route loading behavior needs a UI smoke check. |
-| Low | `PROJECT_AUDIT.md`, `SECURITY_AUDIT.md`, `IMPLEMENTATION_ROADMAP.md`, `REFUND_SUMMARY.md` | Older notes describe removed or changed implementations, including obsolete auth/validation observations and a stale local repository path. | Treat these as historical records; current source and this audit are authoritative. | Prevents future work from following superseded findings. Historical context remains available. |
-| Low | `backend/src/app.js` | Helmet content security policy is explicitly disabled to avoid a Google script/CSP conflict. Other headers and API rate limits remain configured. | Revisit a restrictive CSP with Google OAuth and production asset tests before enabling it. | Adds defense in depth. A misconfigured policy can break OAuth or frontend assets. |
+Separate security tasks and minimum test coverage:
 
-The local `backend/.env` is ignored and is not tracked in the Git index. The earlier `SECURITY_AUDIT.md` claim that it was committed is stale. This review did not inspect or reproduce its values.
+1. Payment verification ownership and minimal response: authenticated user A cannot read user B's transaction; valid/invalid signatures; already-processed payment; duplicate verification.
+2. Webhook raw-body signature: valid signed captured/refund events, invalid signature, altered raw payload, repeated event/idempotency, and transaction rollback/error handling.
+3. Authentication/session and lint cleanup: registration/login/Google sign-in/refresh/logout, expired/invalid token, refresh concurrency and failure, protected admin routes.
+4. Dependency patches: backend MongoDB/Mongoose/Express parser/proxy/rate limit tests; frontend Axios refresh/routes/build tests. Assess the separate advisory ledger before applying updates.
 
-### Database review
+## Changes made in this review
 
-Only MongoDB/Mongoose is implemented. No PostgreSQL package or connection path exists, so no dual-database synchronization was found. Existing schemas and indexes support current user, subscription, payment, refund, audit, alert, and quiz records. No schema, index, or data migration was made; index changes require production query and data review.
+- Consolidated the duplicated admin severity color mapping into `frontend/auth-client/src/pages/admin/alertStyles.js`.
+- Reused the shared date/time formatter in `SecurityEvents.jsx`.
+- Simplified `SearchPage.jsx`: retained memoization only for the library-derived Set; removed three unused memoization layers and replaced repeated array membership scans with `Set.has`.
+- Confirmed the existing `node_modules/` ignore rule. Cleared 6,503 staged generated package paths from the index and restored the local install using `npm ci --ignore-scripts`.
+- Added this audit and the separate vulnerability assessment.
+- No dependencies, API contracts, schemas, payment code, auth code, or business rules changed.
 
-### Confirmed safe cleanup candidates
+## Checks and results
 
-- `frontend/auth-client/src/pages/Login.jsx` had no route, static import, or dynamic-import reference; unauthenticated users are routed through `AuthPage.jsx`.
-- `frontend/auth-client/src/App.css` was empty and unimported.
-- The frontend lint run confirmed unused imports/constants in `main.jsx` and `admin/AdminCreatePlan.jsx`, unused catch bindings in `context/AuthContext.jsx`, and a component created inside `AdminWords` render.
-- `admin/AdminSystemHealth.jsx` had a literal `{colors[colorKey]}` inside a normal string, so the intended gradient class was never applied.
-- 6,503 tracked files were generated copies under `backend/node_modules`; `backend/.gitignore` already excludes them and deployment installs dependencies from package manifests/lockfiles. They were removed from the Git index only; the local directory remains available.
+| Check | Result |
+|---|---|
+| Frontend lint | Fails with 2 errors and 1 warning in `AuthContext.jsx`: Fast Refresh export errors for `AuthContext` and `useAuth`, and a missing `scheduleProactiveRefresh` effect dependency. No lint rules were disabled. |
+| Frontend production build | Pass. 180 modules; JS 544.94 kB / 145.38 kB gzip; existing Vite >500 kB raw-chunk warning remains. |
+| Dependency audit | Backend 9 vulnerable package entries (3 critical, 3 high, 3 moderate); frontend 17 (1 critical, 11 high, 5 moderate). No dependency updates applied. |
+| Git ignore/index | `git check-ignore -v backend/node_modules/express/package.json` confirms the rule already in `HEAD`; `git ls-files backend/node_modules` reports 0 tracked paths. The backend local installation exists. |
+| Feature integration tests | Not available/run for auth, Google OAuth, vocabulary, quiz, AI, subscriptions, Razorpay, refunds, webhooks, or admin workflows. Build does not verify these runtime integrations. |
 
-## Phase B — prioritized cleanup plan
+## Remaining technical debt
 
-1. **Safe deletions/simplifications:** remove the two confirmed unused frontend files, unused bindings, and the render-local component wrapper; keep package manifests and lockfiles intact.
-2. **Repository hygiene:** remove tracked `node_modules` copies from Git while retaining local installs.
-3. **Regression-tested refactors:** defer the Express 5 `asyncHandler` cleanup and oversized controller splits until focused route/payment/auth tests exist.
-4. **Architectural improvements:** consider admin route code splitting and CSP hardening after UI/OAuth checks.
-5. **Approval-sensitive:** change payment ownership/webhook verification; update dependency locks affecting MongoDB, auth, or payment paths.
+- Payment verification ownership and webhook raw-byte verification are security tasks.
+- Dependency advisories require targeted remediation.
+- Frontend lint remains red with two Fast Refresh export errors and one auth effect dependency warning.
+- Backend has no automated test or lint script; no live external-service integrations were exercised.
+- The `asyncHandler` wrapper overlaps Express 5 promise rejection forwarding, but is retained consistently across controllers, including protected/auth/payment paths. Removal is deferred until route error tests cover rejected promises and the global error response.
+- `Library.jsx` keeps memoization for filtering a potentially large user library; `SearchPage.jsx` keeps memoization for constructing its library-derived Set. Browser event listeners, focus, theme synchronization, auth/session effects, and Razorpay script loading remain tied to external state and are justified.
+- Date formatters with intentionally different month precision or missing-value fallbacks remain local. Small repeated style constants remain local because a shared styling abstraction would add indirection without a meaningful maintenance gain.
 
-## Cleanup executed
+## Final focused pass conclusion
 
-- Deleted 2 source files: the unrouted `Login.jsx` stub and empty `App.css`.
-- Removed 6,503 vendored dependency files from the Git index; local `backend/node_modules` was retained.
-- Modified 5 frontend source files: `AuthContext.jsx`, `main.jsx`, `AdminWords.jsx`, `admin/AdminCreatePlan.jsx`, and `admin/AdminSystemHealth.jsx`.
-- Updated deployment instructions and marked 4 older audit/roadmap/refund documents as historical.
-- Added no dependencies; removed no package dependencies; changed no database schema/index, API contract, payment rule, or security check.
-
-## Repository inventory
-
-- 6,638 tracked paths were enumerated at the start: 6,503 under `backend/node_modules` and 135 project-owned files. The dependency-vendor paths were audited for tracking/ignore status, not reviewed as application source.
-- The source inventory was 114 JS/JSX/CSS files before cleanup and 112 after; 2 source files were deleted.
-- 10 existing files were modified (5 source and 5 documentation files), and this audit report was added. No package dependency was removed.
-
-## Verification and measured comparison
-
-| Check | Before cleanup | After cleanup |
-|---|---|---|
-| Frontend production build | Pass; 547.48 kB JS chunk warning | Pass; 547.60 kB JS chunk warning |
-| Frontend lint | 11 errors, 1 warning | 3 errors, 1 warning (remaining errors are the pre-existing context-export and profile-effect rules) |
-| Refund calculation script | Pass | Pass |
-| Backend JavaScript syntax | Not run at baseline | Pass for all `backend/src/**/*.js` files |
-| Dependency audit | Not run at baseline | 9 backend and 17 frontend advisories; updates deferred |
-| Source lines (`backend/src` + `frontend/auth-client/src`, JS/JSX/CSS) | 19,984 | 19,928 (-56) |
-| Direct dependencies in both manifests | 33 | 33 |
-
-The email scripts were not run because they send real email. No live MongoDB, Google OAuth, Razorpay, subscription, refund, webhook, or admin integration flow was available for end-to-end testing. The build validates bundling, not those runtime workflows.
-
-## Remaining debt
-
-Payment verification ownership and raw-body webhook signature handling; targeted dependency patches; remaining lint errors; automated route and integration coverage; optional controller decomposition, lazy routes, and CSP hardening.
+No further meaningful, behavior-preserving simplifications were found in the scoped source review. Ponytail cleanup is complete for this pass. Remaining items are justified runtime complexity or deferred security, dependency, and test coverage work listed above; no additional source changes are recommended without new evidence.
+- Vite's chunk warning remains; route-level code splitting is not justified by measurements in this pass.
+- Other controller size, database index, security-header/CSP, and integration-test questions require separate evidence-led work.

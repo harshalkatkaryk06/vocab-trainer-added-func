@@ -135,24 +135,17 @@ export default function Search() {
   }, []);
 
   const savedWords = useMemo(
-    () => library.map((word) => word.word.toLowerCase()),
+    () => new Set(library.map((word) => word.word.toLowerCase())),
     [library]
   );
-  const availableWords = useMemo(
-    () => SUGGESTED_WORDS.filter((word) => !savedWords.includes(word)),
-    [savedWords]
-  );
-  const availableTrails = useMemo(
-    () => WORD_TRAILS.map((trail) => ({
-      ...trail,
-      words: trail.words.filter((word) => !savedWords.includes(word)),
-    })).filter((trail) => trail.words.length > 0),
-    [savedWords]
-  );
-  const wordSpotlight = useMemo(() => {
-    return WORD_SPOTLIGHTS.find((candidate) => !savedWords.includes(candidate.word))
-      ?? WORD_SPOTLIGHTS[0];
-  }, [savedWords]);
+  const availableWords = SUGGESTED_WORDS.filter((word) => !savedWords.has(word));
+  const availableTrails = WORD_TRAILS.map((trail) => ({
+    ...trail,
+    words: trail.words.filter((word) => !savedWords.has(word)),
+  })).filter((trail) => trail.words.length > 0);
+  const wordSpotlight = WORD_SPOTLIGHTS.find(
+    (candidate) => !savedWords.has(candidate.word)
+  ) ?? WORD_SPOTLIGHTS[0];
   const resultWord = result?.data?.word;
 
   return (
