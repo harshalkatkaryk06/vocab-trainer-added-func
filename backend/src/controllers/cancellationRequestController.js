@@ -344,31 +344,29 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
     let refund;
     let refundAlreadyRecorded = false;
     const idempotencyKey = `cancel_${request._id}`;
-    try {
-      if (isNeonDb) {
-        const reservation = await reserveRefund({
-          transactionId: transaction.neon_id,
-          idempotencyKey,
-          amount: refundAmount,
-          currency: transaction.currency || "INR",
-          reason: `Cancellation request ${request._id} approved`,
-          paymentId: transaction.razorpayPaymentId,
-        });
-        if (reservation.refund.razorpay_refund_id) {
-          refund = {
-            id: reservation.refund.razorpay_refund_id,
-            status: reservation.refund.status,
-          };
-          refundAlreadyRecorded = true;
-        } else if (!reservation.created) {
-          return res.status(202).json({
-            success: true,
-            message: "Refund is being processed or reconciled. Do not submit another request.",
-            data: { refundStatus: "pending" },
-          });
-        }
+    if (isNeonDb) {
+      const reservation = await reserveRefund({
+        transactionId: transaction.neon_id,
+        idempotencyKey,
+        amount: refundAmount,
+        currency: transaction.currency || "INR",
+        reason: `Cancellation request ${request._id} approved`,
+        paymentId: transaction.razorpayPaymentId,
+      });
+      if (reservation.refund.razorpay_refund_id) {
+        refund = {
+          id: reservation.refund.razorpay_refund_id,
+          status: reservation.refund.status,
+        };
+        refundAlreadyRecorded = true;
       }
-      if (!refund) {
+      // A pending reservation without a gateway ID may be from an earlier
+      // attempt that reached Razorpay but failed before persisting its reply.
+      // Replay the identical request with the same idempotency key to recover it.
+    }
+
+    if (!refund) {
+      try {
         refund = await createRazorpayRefund({
           paymentId: transaction.razorpayPaymentId,
           idempotencyKey,
@@ -380,33 +378,44 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
             userId: request.userId.toString(),
           },
         });
+        if (!refund?.id) {
+          throw new Error("Razorpay did not return a refund reference.");
+        }
+      } catch (error) {
+        logger.error(
+          `Razorpay refund request failed for cancellation request ${request._id}: status=${error.statusCode || error.status || "unknown"}, code=${error.gatewayCode || "unknown"}, message=${error.message}`
+        );
+        const statusCode = Number(error.statusCode || error.status);
+        const definitiveRejection =
+          statusCode >= 400 && statusCode < 500 && ![408, 409].includes(statusCode);
+        if (isNeonDb && definitiveRejection) {
+          await setRefundFailure(idempotencyKey, error.message).catch((recordError) => {
+            logger.error(`Could not record failed refund reservation: ${recordError.message}`);
+          });
+        }
+        throw new ApiError(
+          definitiveRejection
+            ? `Razorpay rejected the refund: ${error.message}`
+            : "Refund status is not confirmed. The same request can be safely retried.",
+          502
+        );
       }
-      if (!refund?.id) {
-        throw new Error("Razorpay did not return a refund reference.");
-      }
-      if (isNeonDb && !refundAlreadyRecorded) {
-        const refundStatus = refund.status === "failed" ? "failed" :
-          refund.status === "processed" ? "processed" : "pending";
+    }
+
+    if (isNeonDb && !refundAlreadyRecorded) {
+      const refundStatus = refund.status === "failed" ? "failed" :
+        refund.status === "processed" ? "processed" : "pending";
+      try {
         await setRefundGatewayId(idempotencyKey, refund.id, refundStatus);
+      } catch (error) {
+        logger.error(
+          `Razorpay refund ${refund.id} was created but could not be linked to cancellation request ${request._id}: ${error.message}`
+        );
+        throw new ApiError(
+          "Razorpay may have created the refund, but the app could not save its reference. Retry this same request to recover the existing refund.",
+          502
+        );
       }
-    } catch (error) {
-      logger.error(
-        `Razorpay refund request failed for cancellation request ${request._id}: ${error.message}`
-      );
-      const statusCode = Number(error.statusCode || error.status);
-      const definitiveRejection =
-        statusCode >= 400 && statusCode < 500 && ![408, 409].includes(statusCode);
-      if (isNeonDb && definitiveRejection) {
-        await setRefundFailure(idempotencyKey, error.message).catch((recordError) => {
-          logger.error(`Could not record failed refund reservation: ${recordError.message}`);
-        });
-      }
-      throw new ApiError(
-        definitiveRejection
-          ? `Razorpay rejected the refund: ${error.message}`
-          : "Refund status is not confirmed. The same request can be safely retried.",
-        502
-      );
     }
 
     const refundStatus = refund.status === "failed" ? "failed" :
