@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useAuditLogs } from "../../queries/admin";
+import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
 import {
   MobileRecordCard,
   RecordDetailSheet,
@@ -9,12 +10,6 @@ import {
 } from "../../components/admin/MobileRecordCard";
 
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
-
-const fmtDate = (d) =>
-  new Date(d).toLocaleString(undefined, {
-    day: "numeric", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
 
 export default function AuditLogs() {
   const { user } = useAuth();

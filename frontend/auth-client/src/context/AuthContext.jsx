@@ -89,7 +89,7 @@ export const AuthProvider = ({ children }) => {
         await refreshAccessToken(); // sets token + schedules via onTokenRefreshed
         const me = await getMe();
         if (me.data.success) setUser(normalizeUser(me.data.user));
-      } catch (_) {
+      } catch {
         setAccessToken(null);
         setUser(null);
       } finally {
@@ -136,7 +136,8 @@ export const AuthProvider = ({ children }) => {
   const logout = async () => {
     try {
       await logoutUser();
-    } catch (_) {
+    } catch {
+      // Clear local state even if the logout request fails.
     } finally {
       clearRefreshTimer();
       queryClient.clear();

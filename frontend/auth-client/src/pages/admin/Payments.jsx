@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useAdminPayments, usePaymentCancellationRequests } from "../../queries/admin";
+import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
 import {
   MobileRecordCard,
   RecordDetailSheet,
@@ -66,12 +67,6 @@ const cancellationRequestStatusColor = (s) => {
       return "text-[#9a9aae] bg-[#9a9aae]/10 border-[#9a9aae]/20";
   }
 };
-
-const fmtDate = (d) =>
-  new Date(d).toLocaleString(undefined, {
-    day: "numeric", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
 
 const fmtMoney = (paise, currency = "INR") => {
   const amount = paise / 100;

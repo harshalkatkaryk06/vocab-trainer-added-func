@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../context/AuthContext";
 import { revokeAccess } from "../../api/subscriptions";
 import { subscriptionQueryKeys, useAdminSubscriptions } from "../../queries/subscriptions";
+import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
 import {
   MobileRecordCard,
   RecordDetailSheet,
@@ -32,12 +33,6 @@ const typeColor = (t) =>
   t === "purchase"
     ? "bg-[#f59e0b]/10 text-[#f59e0b] border-[#f59e0b]/20"
     : "bg-[#7c6cff]/10 text-[#7c6cff] border-[#7c6cff]/20";
-
-const fmtDate = (d) =>
-  new Date(d).toLocaleString(undefined, {
-    day: "numeric", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
 
 export default function AdminSubscriptions() {
   const { user } = useAuth();

@@ -4,6 +4,7 @@ import { changeUserRole } from "../../api/admin";
 import { useAuth } from "../../context/AuthContext";
 import { adminQueryKeys, useAdminUsers } from "../../queries/admin";
 import { subscriptionQueryKeys } from "../../queries/subscriptions";
+import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
 import {
   MobileRecordCard,
   RecordDetailSheet,
@@ -24,12 +25,6 @@ const roleBadge = (role) => {
       return "bg-[#7c6cff]/10 text-[#7c6cff] border-[#7c6cff]/20";
   }
 };
-
-const fmtDate = (d) =>
-  new Date(d).toLocaleString(undefined, {
-    day: "numeric", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
 
 export default function UserManagement() {
   const { user } = useAuth();

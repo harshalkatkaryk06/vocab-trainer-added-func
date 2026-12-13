@@ -314,21 +314,6 @@ else {
     setLoading(false);
   };
 
-  const Banner = () =>
-    msg ? (
-      <div
-        className={`mb-5 rounded-[10px] border-[0.5px] px-3.5 py-2.5 text-[13px] ${
-          msg.type === "ok"
-            ? "border-[rgba(94,224,138,0.3)] bg-[rgba(94,224,138,0.1)] text-[#5ee08a]"
-            : "border-[rgba(255,123,123,0.25)] bg-[rgba(255,123,123,0.1)] text-[#ff7b7b]"
-        }`}
-      >
-        {msg.text}
-      </div>
-    ) : null;
-
-  
-
   return (
     <main className="mx-auto w-full max-w-[720px] flex-1 px-6 pb-16 pt-12">
       <div className="mb-8 text-center">
@@ -342,7 +327,17 @@ else {
       </div>
 
       <div className="rounded-[20px] border-[0.5px] border-white/[0.07] bg-[#0f0f18] p-8 shadow-[0_24px_60px_-28px_rgba(0,0,0,0.7)]">
-        <Banner />
+        {msg && (
+          <div
+            className={`mb-5 rounded-[10px] border-[0.5px] px-3.5 py-2.5 text-[13px] ${
+              msg.type === "ok"
+                ? "border-[rgba(94,224,138,0.3)] bg-[rgba(94,224,138,0.1)] text-[#5ee08a]"
+                : "border-[rgba(255,123,123,0.25)] bg-[rgba(255,123,123,0.1)] text-[#ff7b7b]"
+            }`}
+          >
+            {msg.text}
+          </div>
+        )}
 
         {/* IDLE → Start */}
         {phase === "idle" && (

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useAlertStats, useAlerts, useResolveAlert } from "../../queries/alerts";
+import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
 import {
   MobileRecordCard,
   RecordDetailSheet,
@@ -21,12 +22,6 @@ const severityColor = (s) => {
       return "text-[#7c6cff] bg-[#7c6cff]/10 border-[#7c6cff]/20";
   }
 };
-
-const fmtDate = (d) =>
-  new Date(d).toLocaleString(undefined, {
-    day: "numeric", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
 
 export default function AlertSecurity() {
   const { user } = useAuth();

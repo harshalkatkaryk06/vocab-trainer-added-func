@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { savePlan, getAllPlansAdmin } from "../../api/subscriptions";
+import { savePlan } from "../../api/subscriptions";
 
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
 
@@ -11,9 +11,6 @@ const LABEL = "mb-1.5 block text-[11px] uppercase tracking-[0.08em] text-[#6a6a7
 
 const BTN_PRIMARY =
   "rounded-[12px] bg-[#7c6cff] px-5 py-3 text-sm font-semibold text-white shadow-[0_8px_22px_-8px_rgba(124,108,255,0.7)] transition-transform hover:-translate-y-px disabled:opacity-60";
-
-const BTN_GHOST =
-  "rounded-[12px] border-[0.5px] border-white/[0.07] bg-transparent px-5 py-3 text-sm font-medium text-[#9a9aae] transition-all hover:border-[rgba(124,108,255,0.45)] hover:text-[#b6abff]";
 
 export default function AdminCreatePlan() {
   const navigate = useNavigate();

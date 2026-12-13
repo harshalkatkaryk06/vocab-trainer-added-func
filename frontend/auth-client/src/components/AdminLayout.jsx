@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
@@ -46,11 +46,8 @@ export default function AdminLayout({ children }) {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const currentPage = useMemo(
-    () => adminSections.flatMap((section) => section.items)
-      .find((item) => item.path === location.pathname)?.label || "Administration",
-    [location.pathname]
-  );
+  const currentPage = adminSections.flatMap((section) => section.items)
+    .find((item) => item.path === location.pathname)?.label || "Administration";
 
   useEffect(() => {
     const closeOnEscape = (event) => {

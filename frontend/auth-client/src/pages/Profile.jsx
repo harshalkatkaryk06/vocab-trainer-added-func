@@ -1,18 +1,13 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
+import { formatDateTime as fmtDate } from "../utils/formatDateTime";
 import {
   useMyCancelRequest,
   useMyEntitlement,
   usePaymentHistory,
 } from "../queries/subscriptions";
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
-
-const fmtDate = (d) =>
-  new Date(d).toLocaleString(undefined, {
-    day: "numeric", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
 
 const fmtTimelineDate = (value) => {
   if (!value) return "Time not available";
@@ -56,10 +51,6 @@ export default function Profile() {
   const loadingPayments = paymentsQuery.isPending;
 
   const isGoogle = user?.provider === "google";
-
-  useEffect(() => {
-    if (user) setForm({ username: user.username || "", email: user.email || "" });
-  }, [user]);
 
   const startEdit = () => {
     setForm({ username: user.username || "", email: user.email || "" });

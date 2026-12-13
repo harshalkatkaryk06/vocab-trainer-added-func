@@ -2,16 +2,11 @@ import { useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import { useQuizAttempts } from "../queries/subscriptions";
+import { formatDateTime as fmtDate } from "../utils/formatDateTime";
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
 
 const scoreColor = (pct) =>
   pct >= 80 ? "#5ee08a" : pct >= 50 ? "#f5b942" : "#ff7b7b";
-
-const fmtDate = (d) =>
-  new Date(d).toLocaleString(undefined, {
-    day: "numeric", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit",
-  });
 
 export default function QuizHistory() {
   const { user } = useAuth();

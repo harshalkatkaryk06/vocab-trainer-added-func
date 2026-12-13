@@ -1,5 +1,7 @@
 # IMPLEMENTATION ROADMAP — VocabTrainer
 
+> Historical Stage 0 roadmap. Its stop condition applied to the original staged implementation plan; the current cleanup review and its remaining risks are recorded in [CODEBASE_AUDIT.md](CODEBASE_AUDIT.md).
+
 **Stage:** 0 — Architecture Planning  
 **Basis:** `PROJECT_AUDIT.md` and `SECURITY_AUDIT.md`  
 **Constraint:** Implement strictly one stage at a time; do not proceed to the next stage without explicit instruction.
