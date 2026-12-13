@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
+﻿import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/auth-context";
 import { savePlan, switchMyPlan } from "../../api/subscriptions";
 import { subscriptionQueryKeys, useAdminPlans } from "../../queries/subscriptions";
 import {
@@ -382,3 +382,4 @@ export default function AdminPlans() {
     </div>
   );
 }
+

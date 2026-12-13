@@ -1,7 +1,7 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { Link } from "react-router-dom";
 import { GoogleLogin } from "@react-oauth/google";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/auth-context";
 import { useTheme } from "../context/useTheme";
 
 const STEPS = [
@@ -247,3 +247,4 @@ export default function AuthPage() {
     </div>
   );
 }
+

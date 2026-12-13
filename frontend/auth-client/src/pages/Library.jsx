@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import LibraryWordCard from "../components/LibraryWordCard";
 import DeleteConfirmModal from "../components/ConfirmDeleteModal";
+import PaginationControls from "../components/PaginationControls";
 import { deleteWord } from "../api/words";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/auth-context";
 import { libraryQueryKey, useLibrary } from "../queries/library";
 
 const PAGE_SIZE = 6;
@@ -16,18 +17,33 @@ const FILTERS = [
 export default function Library() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const {
-    data: library = [],
-    isPending: loading,
-    error: loadError,
-    refetch,
-  } = useLibrary(user?.id);
   const [activeFilter, setActiveFilter] = useState("all");
   const [actionError, setActionError] = useState("");
   const [deleting, setDeleting] = useState(null);
   const [selectedWord, setSelectedWord] = useState(null);
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(0);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const {
+    data: libraryResponse,
+    isFetching: loading,
+    error: loadError,
+    refetch,
+  } = useLibrary(user?.id, {
+    page,
+    limit: PAGE_SIZE,
+    search: debouncedSearch,
+    partOfSpeech: activeFilter === "all" ? undefined : activeFilter,
+  });
+  const library = libraryResponse?.data || [];
+  const count = libraryResponse?.count || 0;
+  const totalPages = Math.max(1, Math.ceil(count / PAGE_SIZE));
 
   const handleDelete = async () => {
     if (!selectedWord || deleting) return;
@@ -40,9 +56,8 @@ export default function Library() {
         setSelectedWord(null);
         return;
       }
-      queryClient.setQueryData(libraryQueryKey(user?.id), (current = []) =>
-        current.filter((word) => word._id !== selectedWord._id)
-      );
+      if (library.length === 1 && page > 1) setPage(page - 1);
+      await queryClient.invalidateQueries({ queryKey: libraryQueryKey(user?.id) });
       setSelectedWord(null);
     } catch (requestError) {
       setActionError(requestError?.response?.data?.message || "Could not remove this word.");
@@ -53,17 +68,6 @@ export default function Library() {
 
   const error = actionError || loadError?.response?.data?.message || loadError?.message || "";
 
-  const filteredWords = useMemo(() => library.filter((word) => {
-    const matchesSearch = word.word.toLowerCase().includes(search.trim().toLowerCase());
-    const matchesPartOfSpeech = activeFilter === "all" ||
-      (word.partOfSpeech || "").toLowerCase().includes(activeFilter);
-    return matchesSearch && matchesPartOfSpeech;
-  }), [library, search, activeFilter]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredWords.length / PAGE_SIZE));
-  const pageIndex = Math.min(page, totalPages - 1);
-  const pageItems = filteredWords.slice(pageIndex * PAGE_SIZE, pageIndex * PAGE_SIZE + PAGE_SIZE);
-
   return (
     <main className="vt-page-wrap vt-library-page">
       <header className="vt-library-header">
@@ -71,7 +75,7 @@ export default function Library() {
           <p className="vt-eyebrow">Your collection</p>
           <h1 className="vt-page-title">My library</h1>
           <p className="vt-library-count">
-            {library.length} {library.length === 1 ? "word" : "words"} saved
+            {count} {count === 1 ? "word" : "words"} found
           </p>
         </div>
         <Link to="/" className="vt-button-primary">
@@ -90,7 +94,7 @@ export default function Library() {
             value={search}
             onChange={(event) => {
               setSearch(event.target.value);
-              setPage(0);
+              setPage(1);
             }}
             placeholder="Search saved words"
           />
@@ -104,7 +108,7 @@ export default function Library() {
               className={activeFilter === filter ? "is-active" : ""}
               onClick={() => {
                 setActiveFilter(filter);
-                setPage(0);
+                setPage(1);
               }}
             >
               {filter === "all" ? "All words" : filter.charAt(0).toUpperCase() + filter.slice(1)}
@@ -116,7 +120,7 @@ export default function Library() {
       {error && (
         <div className="vt-library-error" role="alert">
           <span>{error}</span>
-          {library.length === 0 && (
+          {loadError && (
             <button
               type="button"
               onClick={() => {
@@ -132,10 +136,10 @@ export default function Library() {
 
       {loading ? (
         <div className="vt-library-state" role="status">Loading your saved words…</div>
-      ) : pageItems.length ? (
+      ) : library.length ? (
         <>
-          <div className={`vt-library-list${pageItems.length >= 5 ? " is-roomy" : ""}`}>
-            {pageItems.map((word) => (
+          <div className={`vt-library-list${library.length >= 5 ? " is-roomy" : ""}`}>
+            {library.map((word) => (
               <LibraryWordCard
                 key={word._id}
                 word={word}
@@ -144,25 +148,13 @@ export default function Library() {
               />
             ))}
           </div>
-          {totalPages > 1 && (
-            <nav className="vt-pagination" aria-label="Library pages">
-              <button
-                type="button"
-                onClick={() => setPage(Math.max(0, pageIndex - 1))}
-                disabled={pageIndex === 0}
-              >
-                Previous
-              </button>
-              <span>Page {pageIndex + 1} of {totalPages}</span>
-              <button
-                type="button"
-                onClick={() => setPage(Math.min(totalPages - 1, pageIndex + 1))}
-                disabled={pageIndex >= totalPages - 1}
-              >
-                Next
-              </button>
-            </nav>
-          )}
+          <PaginationControls
+            page={page}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            label="Library pages"
+            className="vt-pagination"
+          />
         </>
       ) : (
         <div className="vt-library-empty">

@@ -1,4 +1,4 @@
-import { useAuth } from "../../context/AuthContext";
+﻿import { useAuth } from "../../context/auth-context";
 import { useAdminSystemHealth } from "../../queries/subscriptions";
 
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
@@ -81,3 +81,4 @@ export default function AdminSystemHealth() {
     </div>
   );
 }
+

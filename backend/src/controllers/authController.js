@@ -190,6 +190,7 @@ export const googleLogin = asyncHandler(async (req, res) => {
   const payload = await verifyGoogleToken(idToken);
 
   const { sub: googleId, email, email_verified, name } = payload;
+  const normalizedEmail = email.toLowerCase();
 
   if (!email_verified) {
     await createAlert({
@@ -204,8 +205,6 @@ export const googleLogin = asyncHandler(async (req, res) => {
     });
     throw new ApiError("Google email not verified", 401);
   }
-
-  const normalizedEmail = email.toLowerCase();
 
   let user = await User.findOne({ googleId });
 
@@ -420,6 +419,7 @@ export const refreshToken = asyncHandler(async (req, res) => {
 export const logoutUser = asyncHandler(async (req, res) => {
   const incomingRefreshToken =
     req.cookies[process.env.REFRESH_COOKIE_NAME];
+  let loggedOutUser = null;
 
   if (incomingRefreshToken) {
     try {
@@ -431,6 +431,7 @@ export const logoutUser = asyncHandler(async (req, res) => {
       const user = await User.findById(decoded.userId);
 
       if (user) {
+        loggedOutUser = user;
         const hashedToken = hashToken(incomingRefreshToken);
 
         user.refreshTokens = user.refreshTokens.filter(
@@ -456,9 +457,11 @@ export const logoutUser = asyncHandler(async (req, res) => {
     category: "authentication",
     severity: "INFO",
     title: "User logged out",
-    description: `User ${req.user.email} logged out`,
-    userId: req.user.userId,
-    userEmail: req.user.email,
+    description: loggedOutUser
+      ? `User ${loggedOutUser.email} logged out`
+      : "A client requested logout",
+    userId: loggedOutUser?._id,
+    userEmail: loggedOutUser?.email,
     ...reqMeta(req),
   });
 

@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import {
   listPlans,
   getPlanById,
@@ -19,6 +20,7 @@ import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { logAudit, logSecurityEvent } from "../utils/auditLog.js";
 import CancellationRequest from "../models/CancellationRequest.js";
+import { parsePagination } from "../utils/pagination.js";
 import { createAlert } from "../services/alertService.js";
 import {
   sendCancellationRequestAcknowledgment,
@@ -124,19 +126,48 @@ export const revokeAccess = asyncHandler(async (req, res) => {
 /** GET /api/v1/subscriptions/history — user's subscription history */
 export const getSubscriptionHistory = asyncHandler(async (req, res) => {
   const userId = req.user.userId;
-  const history = await getUserSubscriptions(userId);
-  return res.status(200).json({ success: true, count: history.length, data: history });
+  const { page, limit, skip } = parsePagination(req.query, 20);
+  const [history, count] = await Promise.all([
+    getUserSubscriptions(userId, { skip, limit }),
+    Subscription.countDocuments({ userId }),
+  ]);
+  return res.status(200).json({ success: true, count, page, limit, data: history });
 });
 
 /** GET /api/v1/subscriptions/cancellation-requests — legacy admin payment view */
 export const getCancellationRequests = asyncHandler(async (req, res) => {
-  const requests = await CancellationRequest.find({})
-    .sort({ createdAt: -1 })
-    .lean();
+  const { page, limit, skip } = parsePagination(req.query, 50);
+  let filter = {};
+  let requests;
+  let count;
+  if (req.query.transactionIds !== undefined) {
+    const ids = String(req.query.transactionIds)
+      .split(",")
+      .filter(mongoose.isValidObjectId)
+      .slice(0, 100)
+      .map((id) => new mongoose.Types.ObjectId(id));
+    filter = { transactionId: { $in: ids } };
+    [requests, count] = await Promise.all([
+      ids.length ? CancellationRequest.find(filter).sort({ createdAt: -1 }).limit(100).lean() : [],
+      ids.length ? CancellationRequest.countDocuments(filter) : 0,
+    ]);
+  } else {
+    [requests, count] = await Promise.all([
+      CancellationRequest.find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      CancellationRequest.countDocuments(filter),
+    ]);
+  }
 
   return res.status(200).json({
     success: true,
-    count: requests.length,
+    count,
+    total: count,
+    page,
+    limit,
     data: requests,
   });
 });

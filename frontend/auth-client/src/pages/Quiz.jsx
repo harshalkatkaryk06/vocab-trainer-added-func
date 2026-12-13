@@ -1,7 +1,7 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/auth-context";
 import { generateQuiz, saveQuizAttempt } from "../api/quiz";
 import { subscriptionQueryKeys } from "../queries/subscriptions";
 
@@ -348,3 +348,4 @@ export default function Quiz() {
     </main>
   );
 }
+

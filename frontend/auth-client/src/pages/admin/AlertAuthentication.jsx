@@ -1,6 +1,6 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { severityColor } from "./alertStyles";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/auth-context";
 import { useAlerts, useResolveAlert } from "../../queries/alerts";
 import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
 import {
@@ -218,3 +218,4 @@ export default function AlertAuthentication() {
     </div>
   );
 }
+

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useAuth } from "../../context/AuthContext";
+﻿import { useState } from "react";
+import { useAuth } from "../../context/auth-context";
 import { useAuditLogs } from "../../queries/admin";
 import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
 import {
@@ -133,3 +133,4 @@ export default function AuditLogs() {
     </div>
   );
 }
+

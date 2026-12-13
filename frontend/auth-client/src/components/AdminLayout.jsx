@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/auth-context";
 
 const adminSections = [
   {
@@ -140,3 +140,4 @@ export default function AdminLayout({ children }) {
     </div>
   );
 }
+

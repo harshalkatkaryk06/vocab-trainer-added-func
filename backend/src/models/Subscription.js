@@ -97,6 +97,15 @@ const subscriptionSchema = new mongoose.Schema(
 );
 
 subscriptionSchema.index({ userId: 1, status: 1 });
+subscriptionSchema.index({ userId: 1, createdAt: -1, _id: -1 });
 subscriptionSchema.index({ expiryDate: 1, status: 1 });
+subscriptionSchema.index(
+  { purchaseReference: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { purchaseReference: { $type: "string" } },
+    name: "purchaseReference_partial_unique",
+  }
+);
 
 export default mongoose.model("Subscription", subscriptionSchema);

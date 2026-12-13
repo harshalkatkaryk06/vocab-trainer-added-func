@@ -4,6 +4,7 @@ import SecurityEvent from "../models/SecurityEvent.js";
 import { logAudit, logSecurityEvent } from "../utils/auditLog.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { parsePagination } from "../utils/pagination.js";
 
 /** Helper: extract request metadata for audit logging. */
 const reqMeta = (req) => ({
@@ -16,10 +17,16 @@ const reqMeta = (req) => ({
  * List all users (admin or super_admin).
  */
 export const listUsers = asyncHandler(async (req, res) => {
-  const users = await User.find({})
-    .select("-password -refreshTokens -resetTokenHash")
-    .sort({ createdAt: -1 })
-    .lean();
+  const { page, limit, skip } = parsePagination(req.query, 50);
+  const [users, count] = await Promise.all([
+    User.find({})
+      .select("-password -refreshTokens -resetTokenHash")
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    User.countDocuments({}),
+  ]);
 
   await logAudit({
     actorId: req.user.userId,
@@ -27,11 +34,11 @@ export const listUsers = asyncHandler(async (req, res) => {
     actorRole: req.user.role,
     action: "admin_list_users",
     targetType: "User",
-    metadata: { count: users.length },
+    metadata: { count, page, limit },
     ...reqMeta(req),
   });
 
-  return res.status(200).json({ success: true, count: users.length, data: users });
+  return res.status(200).json({ success: true, count, page, limit, data: users });
 });
 
 /**
@@ -39,12 +46,19 @@ export const listUsers = asyncHandler(async (req, res) => {
  * List all admin and super_admin accounts (super_admin only).
  */
 export const listAdmins = asyncHandler(async (req, res) => {
-  const admins = await User.find({
+  const { page, limit, skip } = parsePagination(req.query, 50);
+  const filter = {
     role: { $in: ["admin", "super_admin"] },
-  })
-    .select("-password -refreshTokens -resetTokenHash")
-    .sort({ role: -1, createdAt: -1 })
-    .lean();
+  };
+  const [admins, count] = await Promise.all([
+    User.find(filter)
+      .select("-password -refreshTokens -resetTokenHash")
+      .sort({ role: -1, createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    User.countDocuments(filter),
+  ]);
 
   await logAudit({
     actorId: req.user.userId,
@@ -52,11 +66,11 @@ export const listAdmins = asyncHandler(async (req, res) => {
     actorRole: req.user.role,
     action: "admin_list_admins",
     targetType: "User",
-    metadata: { count: admins.length },
+    metadata: { count, page, limit },
     ...reqMeta(req),
   });
 
-  return res.status(200).json({ success: true, count: admins.length, data: admins });
+  return res.status(200).json({ success: true, count, page, limit, data: admins });
 });
 
 /**

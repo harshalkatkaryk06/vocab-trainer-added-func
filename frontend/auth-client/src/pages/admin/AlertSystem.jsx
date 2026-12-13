@@ -1,4 +1,4 @@
-import { useAuth } from "../../context/AuthContext";
+﻿import { useAuth } from "../../context/auth-context";
 import { severityColor } from "./alertStyles";
 import { useAlerts, useResolveAlert } from "../../queries/alerts";
 import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
@@ -83,3 +83,4 @@ export default function AlertSystem() {
     </div>
   );
 }
+

@@ -1,8 +1,8 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { saveWord, updateWord, deleteWord, getSpecificWord } from "../api/words";
 import DeleteConfirmModal from "../components/ConfirmDeleteModal";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/auth-context";
 import { libraryQueryKey } from "../queries/library";
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
 const INPUT =
@@ -367,7 +367,7 @@ else {
               </button>
             </div>
             <div className="mt-7 text-center">
-              <button className="text-[13px] text-[#6a6a7c] underline-offset-4 hover:text-[#ff7b7b] hover:underline" onClick={() => { setMsg(null); setPhase("idle"); }}>■ Stop session</button>
+              <button className="text-[13px] text-[#6a6a7c] underline-offset-4 hover:text-[#ff7b7b] hover:underline" onClick={() => { setMsg(null); setPhase("idle"); }}>Stop session</button>
             </div>
           </div>
         )}
@@ -529,3 +529,4 @@ else {
     </main>
   );
 }
+

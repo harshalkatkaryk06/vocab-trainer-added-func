@@ -8,15 +8,11 @@ import { validate, schemas } from "../validation/schemas.js";
 import {
   createOrder,
   verifyPayment,
-  razorpayWebhook,
   getPaymentHistory,
   getAllPayments,
 } from "../controllers/paymentController.js";
 
 const router = express.Router();
-
-// Webhook — no auth (Razorpay calls it directly), signature verified inside controller.
-router.post("/webhook", razorpayWebhook);
 
 // All other payment routes require authentication.
 router.use(authMiddleware);

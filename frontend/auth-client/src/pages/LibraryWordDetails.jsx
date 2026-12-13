@@ -1,10 +1,10 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import SpeakButton from "../components/SpeakButton";
 import ConfirmDeleteModal from "../components/ConfirmDeleteModal";
 import { deleteWord } from "../api/words";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/auth-context";
 import { libraryQueryKey } from "../queries/library";
 
 export default function LibraryWordDetails() {
@@ -107,3 +107,4 @@ export default function LibraryWordDetails() {
     </main>
   );
 }
+

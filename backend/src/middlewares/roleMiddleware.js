@@ -31,7 +31,8 @@ export const requireRole = (...allowedRoles) => {
 /** Allow admin or super_admin. */
 export const requireAdminOrAbove = (req, res, next) => {
   const userRole = req.user?.role;
-  if (!userRole || ROLE_RANK[userRole] < ROLE_RANK.admin) {
+  const rank = Object.hasOwn(ROLE_RANK, userRole) ? ROLE_RANK[userRole] : null;
+  if (rank === null || rank < ROLE_RANK.admin) {
     return res.status(403).json({
       success: false,
       message: "Admin access required",

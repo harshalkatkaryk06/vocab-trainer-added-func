@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import logger from "../config/logger.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { parsePagination } from "../utils/pagination.js";
 
 let openai = null;
 
@@ -223,12 +224,30 @@ export const saveWord = asyncHandler(async (req, res) => {
 
 export const getLibrary = asyncHandler(async (req, res) => {
   const userId = req.user.userId;
+  const { page, limit, skip } = parsePagination(req.query, 30);
+  const search = String(req.query.search || "").trim().slice(0, 100);
+  const partOfSpeech = String(req.query.partOfSpeech || "").trim().slice(0, 30);
+  const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const filter = { userId };
+  if (search) filter.word = { $regex: escapeRegExp(search), $options: "i" };
+  if (partOfSpeech) {
+    filter.partOfSpeech = { $regex: escapeRegExp(partOfSpeech), $options: "i" };
+  }
 
-  const words = await Word.find({ userId }).sort({ createdAt: -1 });
+  const [words, count] = await Promise.all([
+    Word.find(filter)
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Word.countDocuments(filter),
+  ]);
 
   return res.status(200).json({
     success: true,
-    count: words.length,
+    count,
+    page,
+    limit,
     data: words,
   });
 });

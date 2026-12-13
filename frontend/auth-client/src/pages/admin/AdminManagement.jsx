@@ -1,17 +1,20 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createAdmin, revokeAdmin } from "../../api/admin";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/auth-context";
 import { adminQueryKeys, useAdmins } from "../../queries/admin";
 import { subscriptionQueryKeys } from "../../queries/subscriptions";
+import PaginationControls from "../../components/PaginationControls";
 
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
 
 export default function AdminManagement() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const adminsQuery = useAdmins(user?.id);
+  const [page, setPage] = useState(1);
+  const adminsQuery = useAdmins(user?.id, page);
   const admins = adminsQuery.data?.data || [];
+  const totalPages = Math.max(1, Math.ceil((adminsQuery.data?.count || 0) / 50));
   const loading = adminsQuery.isPending;
   const [creating, setCreating] = useState(false);
   const [newEmail, setNewEmail] = useState("");
@@ -43,6 +46,7 @@ export default function AdminManagement() {
     setRevoking(id);
     try {
       await revokeAdmin(id);
+      if (admins.length === 1 && page > 1) setPage(page - 1);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: adminQueryKeys.admins(user?.id) }),
         queryClient.invalidateQueries({ queryKey: adminQueryKeys.users(user?.id) }),
@@ -130,6 +134,9 @@ export default function AdminManagement() {
           {admins.length === 0 && (
             <p className="py-4 text-center text-[#9a9aae]">No admins found.</p>
           )}
+        </div>
+        <div className="mt-4">
+          <PaginationControls page={page} totalPages={totalPages} onPageChange={setPage} label="Administrator pages" />
         </div>
       </div>
     </div>

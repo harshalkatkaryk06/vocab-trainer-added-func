@@ -1,7 +1,7 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { severityColor } from "./alertStyles";
 import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/auth-context";
 import { useSecurityEvents } from "../../queries/admin";
 import {
   MobileRecordCard,
@@ -160,3 +160,4 @@ export default function SecurityEvents() {
     </div>
   );
 }
+

@@ -40,6 +40,6 @@ const quizAttemptSchema = new mongoose.Schema(
 );
 
 // Fast lookup of a user's history, newest first.
-quizAttemptSchema.index({ userId: 1, createdAt: -1 });
+quizAttemptSchema.index({ userId: 1, createdAt: -1, _id: -1 });
 
 export default mongoose.model("QuizAttempt", quizAttemptSchema);

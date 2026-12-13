@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useAuth } from "../../context/AuthContext";
+﻿import { useState } from "react";
+import { useAuth } from "../../context/auth-context";
 import { useAdminPayments, usePaymentCancellationRequests } from "../../queries/admin";
 import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
 import {
@@ -8,6 +8,7 @@ import {
   DetailSection,
   DetailField,
 } from "../../components/admin/MobileRecordCard";
+import PaginationControls from "../../components/PaginationControls";
 
 const SERIF = "font-['Playfair_Display',Georgia,'Times_New_Roman',serif]";
 
@@ -75,20 +76,25 @@ const fmtMoney = (paise, currency = "INR") => {
 
 export default function AdminPayments() {
   const { user } = useAuth();
-  const paymentsQuery = useAdminPayments(user?.id);
+  const [page, setPage] = useState(1);
+  const paymentsQuery = useAdminPayments(user?.id, page);
+  const payments = paymentsQuery.data?.data || [];
+  const transactionIds = payments.map((payment) => payment._id);
   const cancellationRequestsQuery = usePaymentCancellationRequests(
     user?.id,
-    user?.role === "super_admin"
+    user?.role === "super_admin" && !paymentsQuery.isFetching,
+    transactionIds
   );
-  const payments = paymentsQuery.data?.data || [];
+  const totalPages = Math.max(1, Math.ceil((paymentsQuery.data?.count || 0) / 50));
   const cancellationRequests = cancellationRequestsQuery.data?.data || [];
-  const loading = paymentsQuery.isPending ||
+  const loading = paymentsQuery.isFetching ||
     (user?.role === "super_admin" && cancellationRequestsQuery.isPending);
   const [selectedPayment, setSelectedPayment] = useState(null);
 
   const cancellationMap = new Map();
   cancellationRequests.forEach((cr) => {
-    cancellationMap.set(cr.transactionId.toString(), cr);
+    const transactionId = cr.transactionId.toString();
+    if (!cancellationMap.has(transactionId)) cancellationMap.set(transactionId, cr);
   });
 
   const isDesktop = () => {
@@ -238,6 +244,14 @@ export default function AdminPayments() {
           <p className="text-[#9a9aae]">No payments found.</p>
         </div>
       )}
+
+      <PaginationControls
+        page={page}
+        totalPages={totalPages}
+        onPageChange={(nextPage) => { setSelectedPayment(null); setPage(nextPage); }}
+        disabled={paymentsQuery.isFetching}
+        label="Payment pages"
+      />
 
       <RecordDetailSheet
         isOpen={!isDesktop() && selectedPayment !== null}

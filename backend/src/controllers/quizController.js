@@ -5,6 +5,7 @@ import getOpenAIClient from "../utils/openaiClient.js";
 import logger from "../config/logger.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { parsePagination } from "../utils/pagination.js";
 
 const MAX_QUIZ_SIZE = 20;
 
@@ -224,12 +225,36 @@ export const saveQuizAttempt = asyncHandler(async (req, res) => {
 
 export const getQuizAttempts = asyncHandler(async (req, res) => {
   const userId = req.user.userId;
-
-  const attempts = await QuizAttempt.find({ userId }).sort({ createdAt: -1 });
+  const { page, limit, skip } = parsePagination(req.query, 20);
+  const filter = { userId: new mongoose.Types.ObjectId(userId) };
+  const [attempts, [summary]] = await Promise.all([
+    QuizAttempt.find(filter)
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    QuizAttempt.aggregate([
+      { $match: filter },
+      {
+        $group: {
+          _id: null,
+          count: { $sum: 1 },
+          average: { $avg: "$percentage" },
+          best: { $max: "$percentage" },
+        },
+      },
+    ]),
+  ]);
 
   return res.status(200).json({
     success: true,
-    count: attempts.length,
+    count: summary?.count || 0,
+    page,
+    limit,
+    summary: {
+      average: Math.round(summary?.average || 0),
+      best: summary?.best || 0,
+    },
     data: attempts,
   });
 });

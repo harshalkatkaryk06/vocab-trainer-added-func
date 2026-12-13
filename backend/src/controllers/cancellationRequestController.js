@@ -1,4 +1,4 @@
-import Razorpay from "razorpay";
+import mongoose from "mongoose";
 import CancellationRequest from "../models/CancellationRequest.js";
 import Subscription from "../models/Subscription.js";
 import Transaction from "../models/Transaction.js";
@@ -10,20 +10,9 @@ import {
   sendCancellationRequestRejected,
 } from "../services/cancellationEmailService.js";
 import { ApiError } from "../utils/ApiError.js";
+import { createRazorpayRefund } from "../services/razorpayRefundService.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import logger from "../config/logger.js";
-
-let razorpayClient = null;
-
-const getRazorpay = () => {
-  if (!razorpayClient) {
-    razorpayClient = new Razorpay({
-      key_id: process.env.RAZORPAY_KEY_ID,
-      key_secret: process.env.RAZORPAY_KEY_SECRET,
-    });
-  }
-  return razorpayClient;
-};
 
 const getRequestContext = async (request) => {
   const [customer, transaction, subscription] = await Promise.all([
@@ -180,15 +169,21 @@ export const listCancellationRequestsForReview = asyncHandler(
 );
 
 export const approveCancellationRequest = asyncHandler(async (req, res) => {
-  const pendingRequest = await CancellationRequest.findById(req.params.id);
-  if (!pendingRequest) throw new ApiError("Cancellation request not found", 404);
-  if (pendingRequest.status !== "pending_review" || !pendingRequest.isOpen) {
+  let request = await CancellationRequest.findById(req.params.id);
+  if (!request) throw new ApiError("Cancellation request not found", 404);
+  const retryingRefund =
+    request.status === "approved" &&
+    request.refundStatus === "pending" &&
+    !request.razorpayRefundId;
+  if (
+    !retryingRefund &&
+    (request.status !== "pending_review" || !request.isOpen)
+  ) {
     throw new ApiError("Only open requests pending review can be approved.", 409);
   }
 
-  const { customer, transaction, subscription } =
-    await getRequestContext(pendingRequest);
-  const refundAmount = pendingRequest.refundSnapshot?.refundAmount;
+  const { customer, transaction, subscription } = await getRequestContext(request);
+  const refundAmount = request.refundSnapshot?.refundAmount;
   if (
     !Number.isSafeInteger(refundAmount) ||
     refundAmount < 0 ||
@@ -202,7 +197,7 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
   if (transaction.status !== "paid") {
     throw new ApiError("The payment is no longer eligible for cancellation.", 409);
   }
-  if (transaction.refundId || transaction.refundStatus) {
+  if (!retryingRefund && (transaction.refundId || transaction.refundStatus)) {
     throw new ApiError(
       "A refund has already been initiated or processed for this payment.",
       409
@@ -212,36 +207,34 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
     throw new ApiError("The payment has no Razorpay payment reference.", 409);
   }
 
-  const request = await CancellationRequest.findOneAndUpdate(
-    {
-      _id: req.params.id,
-      status: "pending_review",
-      isOpen: true,
-    },
-    {
-      $set: {
-        status: "approved",
-        reviewedBy: req.user.userId,
-        reviewedAt: new Date(),
-        reviewerNote: req.body.reviewerNote || "",
+  if (!retryingRefund) {
+    request = await CancellationRequest.findOneAndUpdate(
+      { _id: req.params.id, status: "pending_review", isOpen: true },
+      {
+        $set: {
+          status: "approved",
+          reviewedBy: req.user.userId,
+          reviewedAt: new Date(),
+          reviewerNote: req.body.reviewerNote || "",
+          ...(refundAmount > 0
+            ? { refundStatus: "pending", refundUpdatedAt: new Date(), isOpen: false }
+            : {}),
+        },
       },
-    },
-    { new: true, runValidators: true }
-  );
-  if (!request) {
-    const existing = await CancellationRequest.findById(req.params.id)
-      .select("status")
-      .lean();
-    if (!existing) throw new ApiError("Cancellation request not found", 404);
-    throw new ApiError("Only open requests pending review can be approved.", 409);
+      { new: true, runValidators: true }
+    );
+    if (!request) {
+      throw new ApiError("Only open requests pending review can be approved.", 409);
+    }
   }
 
   if (refundAmount > 0) {
     let refund;
     try {
-      refund = await getRazorpay().payments.refund(transaction.razorpayPaymentId, {
+      refund = await createRazorpayRefund({
+        paymentId: transaction.razorpayPaymentId,
+        idempotencyKey: `cancel_${request._id}`,
         amount: refundAmount,
-        speed: "normal",
         receipt: `cancel_${request._id}`,
         notes: {
           cancellationRequestId: request._id.toString(),
@@ -253,69 +246,95 @@ export const approveCancellationRequest = asyncHandler(async (req, res) => {
         throw new Error("Razorpay did not return a refund reference.");
       }
     } catch (error) {
-      request.status = "pending_review";
-      request.reviewedBy = null;
-      request.reviewedAt = null;
-      await request.save();
       logger.error(
-        `Razorpay refund initiation failed for cancellation request ${request._id}: ${error.message}`
+        `Razorpay refund request failed for cancellation request ${request._id} (status ${error.statusCode || "unknown"})`
       );
-      try {
-        await createAlert({
-          type: "cancellation_refund_initiation_failed",
-          category: "payment",
-          severity: "WARNING",
-          title: "Cancellation refund initiation failed",
-          description: `Refund initiation failed for request ${request._id}; the request remains pending review.`,
-          userId: request.userId,
-          userEmail: customer.email,
-          metadata: {
-            requestId: request._id.toString(),
-            error: error.message,
-          },
-          notify: false,
-        });
-      } catch (alertError) {
-        logger.error(
-          `Refund initiation failure alert failed: ${alertError.message}`
-        );
-      }
       throw new ApiError(
-        "Refund initiation failed. The request remains pending review.",
+        "Refund status is not confirmed. The same request can be safely retried.",
         502
       );
     }
 
-    request.razorpayRefundId = refund.id;
-    request.refundStatus = "pending";
-    request.refundUpdatedAt = new Date();
-    request.isOpen = false;
-    transaction.refundId = refund.id;
-    transaction.refundAmount = refundAmount;
-    transaction.refundStatus = "pending";
-    transaction.refundReason = `Cancellation request ${request._id} approved`;
-    if (refundAmount >= transaction.amount) {
-      transaction.status = "refunded";
+    const refundStatus = refund.status === "failed" ? "failed" :
+      refund.status === "processed" ? "processed" : "pending";
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const currentRequest = await CancellationRequest.findById(request._id).session(session);
+        const currentTransaction = await Transaction.findById(transaction._id).session(session);
+        const currentSubscription = await Subscription.findById(subscription._id).session(session);
+        if (!currentRequest || !currentTransaction || !currentSubscription) {
+          throw new ApiError("Cancellation records changed during refund", 409);
+        }
+        if (currentTransaction.refundId && currentTransaction.refundId !== refund.id) {
+          throw new ApiError("Payment is already linked to another refund", 409);
+        }
+
+        const effectiveStatus =
+          currentTransaction.refundStatus === "processed" ? "processed" :
+            currentTransaction.refundStatus === "failed" && refundStatus === "pending"
+              ? "failed"
+              : refundStatus;
+        currentRequest.razorpayRefundId = refund.id;
+        currentRequest.refundStatus = effectiveStatus;
+        currentRequest.refundUpdatedAt = new Date();
+        currentRequest.isOpen = false;
+        if (effectiveStatus === "processed") currentRequest.status = "completed";
+
+        currentTransaction.refundId = refund.id;
+        currentTransaction.refundAmount = refundAmount;
+        currentTransaction.refundStatus = effectiveStatus;
+        currentTransaction.refundedAt = new Date();
+        currentTransaction.refundReason = `Cancellation request ${request._id} approved`;
+        if (effectiveStatus === "processed" && refundAmount >= currentTransaction.amount) {
+          currentTransaction.status = "refunded";
+        }
+
+        if (effectiveStatus !== "failed") {
+          currentSubscription.status = "cancelled";
+          currentSubscription.cancelledAt = new Date();
+          currentSubscription.cancellationReason = `Cancellation request approved: ${request.reason}`;
+        }
+
+        await currentRequest.save({ session });
+        await currentTransaction.save({ session });
+        await currentSubscription.save({ session });
+        request = currentRequest;
+        transaction.refundStatus = currentTransaction.refundStatus;
+        transaction.refundId = currentTransaction.refundId;
+        transaction.refundAmount = currentTransaction.refundAmount;
+        subscription.status = currentSubscription.status;
+      });
+    } finally {
+      await session.endSession();
     }
-    subscription.status = "cancelled";
-    subscription.cancelledAt = new Date();
-    subscription.cancellationReason = `Cancellation request approved: ${request.reason}`;
-
-    await request.save();
-    await transaction.save();
-    await subscription.save();
   } else {
-    request.status = "completed";
-    request.isOpen = false;
-    transaction.refundAmount = 0;
-    transaction.refundReason = `Cancellation request ${request._id} approved with no refund`;
-    subscription.status = "cancelled";
-    subscription.cancelledAt = new Date();
-    subscription.cancellationReason = `Cancellation request approved: ${request.reason}`;
-
-    await request.save();
-    await transaction.save();
-    await subscription.save();
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const currentRequest = await CancellationRequest.findById(request._id).session(session);
+        const currentTransaction = await Transaction.findById(transaction._id).session(session);
+        const currentSubscription = await Subscription.findById(subscription._id).session(session);
+        if (!currentRequest || !currentTransaction || !currentSubscription) {
+          throw new ApiError("Cancellation records changed during approval", 409);
+        }
+        currentRequest.status = "completed";
+        currentRequest.isOpen = false;
+        currentTransaction.refundAmount = 0;
+        currentTransaction.refundReason = `Cancellation request ${request._id} approved with no refund`;
+        currentSubscription.status = "cancelled";
+        currentSubscription.cancelledAt = new Date();
+        currentSubscription.cancellationReason = `Cancellation request approved: ${request.reason}`;
+        await currentRequest.save({ session });
+        await currentTransaction.save({ session });
+        await currentSubscription.save({ session });
+        request = currentRequest;
+        transaction.refundAmount = 0;
+        subscription.status = "cancelled";
+      });
+    } finally {
+      await session.endSession();
+    }
   }
 
   const metadata = {

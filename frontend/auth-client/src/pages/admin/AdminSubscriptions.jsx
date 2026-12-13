@@ -1,6 +1,6 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/auth-context";
 import { revokeAccess } from "../../api/subscriptions";
 import { subscriptionQueryKeys, useAdminSubscriptions } from "../../queries/subscriptions";
 import { formatDateTime as fmtDate } from "../../utils/formatDateTime";
@@ -354,3 +354,4 @@ export default function AdminSubscriptions() {
     </div>
   );
 }
+

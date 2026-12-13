@@ -1,59 +1,76 @@
-import dotenv from "dotenv";
-dotenv.config(); // ← must be first, before any other import that needs env vars
+import "dotenv/config";
 
+import mongoose from "mongoose";
 import app from "./app.js";
 import connectDB from "./config/db.js";
 import logger from "./config/logger.js";
 import { provisionSuperAdmin } from "./utils/provisionSuperAdmin.js";
-import { getOrCreateFreePlan } from "./services/subscriptionService.js";
+import { reconcilePendingPaymentFulfillments } from "./services/paymentFulfillmentService.js";
 
 const PORT = process.env.PORT || 4000;
 
-const seedDefaultPlans = async () => {
-  await getOrCreateFreePlan();
+let server;
+let reconciliationTimer;
+let shutdownStarted = false;
 
-  // Drop the old unique index on 'name' if it exists, so multiple plans can share the same name.
-  const Plan = (await import("./models/Plan.js")).default;
-  try {
-    await Plan.collection.dropIndex("name_1");
-  } catch (error) {
-    // Index may not exist - that's fine
-  }
+const reconcile = () =>
+  reconcilePendingPaymentFulfillments().catch((error) => {
+    logger.error("Payment fulfillment reconciliation failed", { message: error.message });
+  });
 
-  // Seed a sample paid plan if none exists. Uses upsert so re-seeding is safe
-  // even if a paid plan already exists (active or inactive).
-  await Plan.findOneAndUpdate(
-    { name: "paid" },
-    {
-      $set: {
-        displayName: "Pro",
-        description: "Unlimited AI calls with an active subscription.",
-        aiCalls: "unlimited",
-        durationDays: 30,
-        price: 9.99,
-        currency: "USD",
-        isActive: true,
-        isPublic: true,
-        sortOrder: 1,
-      },
-    },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
-  );
-  logger.info("Seeded default Pro (paid) plan");
+const shutdown = (signal, exitCode = 0) => {
+  if (shutdownStarted) return;
+  shutdownStarted = true;
+  logger.info(`Received ${signal}; shutting down`);
+  if (reconciliationTimer) clearInterval(reconciliationTimer);
+
+  const forceShutdown = setTimeout(() => {
+    logger.error("Graceful shutdown timed out");
+    process.exit(1);
+  }, 10_000);
+  forceShutdown.unref();
+
+  const closeHttpServer = server
+    ? new Promise((resolve, reject) => server.close((error) => {
+        if (!error || error.code === "ERR_SERVER_NOT_RUNNING") resolve();
+        else reject(error);
+      }))
+    : Promise.resolve();
+
+  closeHttpServer
+    .then(() => mongoose.disconnect())
+    .then(() => {
+      clearTimeout(forceShutdown);
+      process.exitCode = exitCode;
+    })
+    .catch((error) => {
+      logger.error("Graceful shutdown failed", { message: error.message });
+      clearTimeout(forceShutdown);
+      process.exitCode = 1;
+    });
 };
 
 const startServer = async () => {
   try {
     await connectDB();
     await provisionSuperAdmin();
-    await seedDefaultPlans();
-    app.listen(PORT, () => {
-      logger.info(`🚀 Server running on port ${PORT}`);
+    server = app.listen(PORT, () => {
+      logger.info(`Server running on port ${PORT}`);
+      void reconcile();
+      reconciliationTimer = setInterval(reconcile, 60_000);
+      reconciliationTimer.unref();
+    });
+    server.on("error", (error) => {
+      logger.error("HTTP server failed", { message: error.message });
+      shutdown("HTTP server error", 1);
     });
   } catch (error) {
-    logger.error("Server Startup Failed:", error);
-    process.exit(1);
+    logger.error("Server startup failed");
+    await mongoose.disconnect();
+    process.exitCode = 1;
   }
 };//start
 
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
 startServer();

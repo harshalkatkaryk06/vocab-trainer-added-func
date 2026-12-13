@@ -1,9 +1,10 @@
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import rateLimit from "express-rate-limit";
-import dotenv from "dotenv";
+import mongoose from "mongoose";
 import path from "path";
 import { fileURLToPath } from "url";
 import logger from "./config/logger.js";
@@ -16,8 +17,8 @@ import adminRoutes from "./routes/adminRoutes.js";
 import subscriptionRoutes from "./routes/subscriptionRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
 import alertRoutes from "./routes/alertRoutes.js";
+import { razorpayWebhook } from "./controllers/paymentController.js";
 
-dotenv.config();
 const app = express();
 
 // Validate required environment variables before the app serves requests.
@@ -90,6 +91,12 @@ app.use(
 | Body Parsers + Cookies
 |--------------------------------------------------------------------------
 */
+// Razorpay signs the original request bytes; this route must precede JSON parsing.
+app.post(
+  "/api/v1/payments/webhook",
+  express.raw({ type: "application/json", limit: "10kb" }),
+  razorpayWebhook
+);
 app.use(express.json({ limit: "10kb" }));
 app.use(express.urlencoded({ extended: true, limit: "10kb" }));
 // NoSQL injection protection: strips MongoDB query operators from user input.
@@ -102,7 +109,11 @@ app.use(cookieParser());
 |--------------------------------------------------------------------------
 */
 app.get("/api/health", (req, res) => {
-  res.status(200).json({ success: true, message: "Vocab Trainer API Running" });
+  const databaseReady = mongoose.connection.readyState === 1;
+  res.status(databaseReady ? 200 : 503).json({
+    success: databaseReady,
+    message: databaseReady ? "Vocab Trainer API Running" : "Service temporarily unavailable",
+  });
 });
 
 /*

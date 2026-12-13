@@ -1,8 +1,8 @@
 import api from "./axios";
 
-export const getAdminUsers = () => api.get("/admin/users");
+export const getAdminUsers = (params) => api.get("/admin/users", { params });
 
-export const getAdmins = () => api.get("/admin/admins");
+export const getAdmins = (params) => api.get("/admin/admins", { params });
 
 export const createAdmin = (email) => api.post("/admin/admins", { email });
 
