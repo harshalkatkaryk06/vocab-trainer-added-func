@@ -68,18 +68,20 @@ const notifySubscriptionActivated = async ({
   const user = await User.findById(transaction.userId);
   if (!user) return;
 
-  const claim = await Transaction.findOneAndUpdate(
-    { _id: transaction._id, welcomeEmailSentAt: null },
-    { $set: { welcomeEmailSentAt: new Date() } },
-    { new: true }
+  const claimedAt = new Date();
+  const claim = await query(
+    `UPDATE transactions SET welcome_email_sent_at = $2, updated_at = NOW()
+     WHERE id = $1 AND welcome_email_sent_at IS NULL RETURNING id`,
+    [transaction._id, claimedAt]
   );
-  if (claim) {
+  if (claim.rows.length) {
     try {
       await sendSubscriptionWelcomeEmail({ user, plan, transaction, subscription });
     } catch (error) {
-      await Transaction.updateOne(
-        { _id: transaction._id, welcomeEmailSentAt: claim.welcomeEmailSentAt },
-        { $set: { welcomeEmailSentAt: null } }
+      await query(
+        `UPDATE transactions SET welcome_email_sent_at = NULL, updated_at = NOW()
+         WHERE id = $1 AND welcome_email_sent_at = $2`,
+        [transaction._id, claimedAt]
       );
       logger.error(`Welcome email failed for subscription ${subscription._id}: ${error.message}`);
       await logSecurityEvent({
@@ -748,20 +750,22 @@ export const razorpayWebhook = asyncHandler(async (req, res) => {
   } else if (event === "payment.failed") {
     const orderId = orderEntity?.id || paymentEntity?.order_id;
     if (!orderId) throw new ApiError("Webhook is missing the order ID", 400);
-    const transaction = await Transaction.findOneAndUpdate(
-      { razorpayOrderId: orderId, status: { $in: ["created", "failed"] } },
-      { $set: { status: "failed" } },
-      { new: true }
+    const result = await query(
+      `UPDATE transactions SET status = 'failed', updated_at = NOW()
+       WHERE razorpay_order_id = $1 AND status IN ('created', 'failed')
+       RETURNING user_id`,
+      [orderId]
     );
-    if (!transaction) {
-      if (!(await Transaction.exists({ razorpayOrderId: orderId }))) {
+    if (!result.rows.length) {
+      const exists = await query("SELECT id FROM transactions WHERE razorpay_order_id = $1", [orderId]);
+      if (!exists.rows.length) {
         throw new ApiError("Transaction not found for webhook", 404);
       }
     } else {
       await logSecurityEvent({
         type: "payment_failure",
         severity: "WARNING",
-        userId: transaction.userId,
+        userId: result.rows[0].user_id,
         metadata: { event, orderId, paymentId: paymentEntity?.id },
         ...reqMeta(req),
       });
@@ -826,22 +830,31 @@ export const razorpayWebhook = asyncHandler(async (req, res) => {
  */
 export const getPaymentHistory = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req.query, 20);
-  const filter = { userId: req.user.userId };
   const [transactions, count] = await Promise.all([
-    Transaction.find(filter)
-      .sort({ createdAt: -1, _id: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    Transaction.countDocuments(filter),
+    query(
+      `SELECT id, user_id, plan_id, subscription_id, amount_minor_units, currency,
+              status, razorpay_order_id, razorpay_payment_id, paid_at,
+              plan_snapshot, description, created_at
+       FROM transactions WHERE user_id = $1
+       ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
+      [req.user.userId.toString(), limit, skip]
+    ),
+    query("SELECT COUNT(*)::int AS count FROM transactions WHERE user_id = $1", [req.user.userId.toString()]),
   ]);
+  const data = transactions.rows.map((row) => ({
+    _id: row.id, userId: row.user_id, planId: row.plan_id,
+    subscriptionId: row.subscription_id, amount: Number(row.amount_minor_units),
+    currency: row.currency, status: row.status, razorpayOrderId: row.razorpay_order_id,
+    razorpayPaymentId: row.razorpay_payment_id, paidAt: row.paid_at,
+    planSnapshot: row.plan_snapshot, description: row.description, createdAt: row.created_at,
+  }));
 
   return res.status(200).json({
     success: true,
-    count,
+    count: count.rows[0].count,
     page,
     limit,
-    data: transactions,
+    data,
   });
 });
 
@@ -873,21 +886,34 @@ export const getPaymentStatus = asyncHandler(async (req, res) => {
 export const getAllPayments = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req.query, 50);
   const [transactions, count] = await Promise.all([
-    Transaction.find({})
-      .populate("userId", "email")
-      .sort({ createdAt: -1, _id: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    Transaction.countDocuments({}),
+    query(
+      `SELECT id, user_id, plan_id, subscription_id, amount_minor_units, currency,
+              status, razorpay_order_id, razorpay_payment_id, paid_at,
+              plan_snapshot, description, created_at
+       FROM transactions ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2`,
+      [limit, skip]
+    ),
+    query("SELECT COUNT(*)::int AS count FROM transactions"),
   ]);
+  const rows = transactions.rows;
+  const users = await User.find({ _id: { $in: [...new Set(rows.map((row) => row.user_id))] } })
+    .select("email").lean();
+  const emailById = new Map(users.map((user) => [user._id.toString(), user.email]));
+  const data = rows.map((row) => ({
+    _id: row.id, userId: { _id: row.user_id, email: emailById.get(row.user_id) || "" },
+    planId: row.plan_id, subscriptionId: row.subscription_id,
+    amount: Number(row.amount_minor_units), currency: row.currency, status: row.status,
+    razorpayOrderId: row.razorpay_order_id, razorpayPaymentId: row.razorpay_payment_id,
+    paidAt: row.paid_at, planSnapshot: row.plan_snapshot,
+    description: row.description, createdAt: row.created_at,
+  }));
 
   return res.status(200).json({
     success: true,
-    count,
+    count: count.rows[0].count,
     page,
     limit,
-    data: transactions,
+    data,
   });
 });
 

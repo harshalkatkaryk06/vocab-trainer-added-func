@@ -1,10 +1,12 @@
 import mongoose from "mongoose";
+import { query } from "../db/neon.js";
 import Plan from "../models/Plan.js";
 import Subscription from "../models/Subscription.js";
-import Transaction from "../models/Transaction.js";
 import CancellationRequest from "../models/CancellationRequest.js";
+import Transaction from "../models/Transaction.js";
 import { activatePurchasedSubscription } from "./subscriptionService.js";
 import { ApiError } from "../utils/ApiError.js";
+import { transitionPaymentToPaid, recordSubscriptionActivation } from "./paymentTransitionService.js";
 import logger from "../config/logger.js";
 
 const RECONCILIATION_BATCH_SIZE = 25;
@@ -36,74 +38,76 @@ export const recordPaymentAndFulfill = async ({
   amount,
   currency,
 }) => {
-  const query = { razorpayOrderId: orderId };
-  if (userId) query.userId = userId;
-  let transaction = await Transaction.findOne(query);
-  if (!transaction) throw new ApiError("Transaction not found", 404);
+  const params = [orderId];
+  let ownerClause = "";
+  if (userId) {
+    params.push(userId.toString());
+    ownerClause = " AND user_id = $2";
+  }
+  const found = await query(
+    `SELECT id, user_id, plan_id, subscription_id, amount_minor_units, currency,
+            status, razorpay_order_id, razorpay_payment_id, paid_at,
+            welcome_email_sent_at, subscription_activation_status,
+            plan_snapshot, description, metadata, created_at, updated_at
+     FROM transactions WHERE razorpay_order_id = $1${ownerClause}`,
+    params
+  );
+  let row = found.rows[0];
+  if (!row) throw new ApiError("Transaction not found", 404);
 
-  if (
-    amount !== undefined &&
-    (transaction.amount !== amount ||
-      transaction.currency !== currency)
-  ) {
+  if (amount !== undefined &&
+    (Number(row.amount_minor_units) !== amount || row.currency !== currency)) {
     throw new ApiError("Payment amount or currency does not match the order", 400);
   }
-  if (transaction.status === "refunded" || transaction.status === "cancelled") {
+  if (row.status === "refunded" || row.status === "cancelled") {
     throw new ApiError("This payment can no longer be fulfilled", 409);
   }
-  if (
-    transaction.razorpayPaymentId &&
-    transaction.razorpayPaymentId !== paymentId
-  ) {
+  if (row.razorpay_payment_id && row.razorpay_payment_id !== paymentId) {
     throw new ApiError("Order is already associated with another payment", 409);
   }
-
-  if (transaction.fulfillmentStatus !== "complete") {
-    const conflictingPayment = await Transaction.exists({
-      _id: { $ne: transaction._id },
-      razorpayPaymentId: paymentId,
-    });
-    if (conflictingPayment) {
-      throw new ApiError("Payment is already associated with another order", 409);
-    }
-
-    const update = {
-      status: "paid",
-      razorpayPaymentId: paymentId,
-      paidAt: transaction.paidAt || new Date(),
-      fulfillmentStatus: "pending",
-    };
-    if (signature) update.razorpaySignature = signature;
-
-    transaction = await Transaction.findOneAndUpdate(
-      {
-        _id: transaction._id,
-        status: { $in: ["created", "failed", "paid"] },
-        fulfillmentStatus: { $ne: "complete" },
-        $or: [
-          { razorpayPaymentId: null },
-          { razorpayPaymentId: { $exists: false } },
-          { razorpayPaymentId: paymentId },
-        ],
-      },
-      { $set: update },
-      { new: true, runValidators: true }
+  if (row.razorpay_payment_id !== paymentId) {
+    await transitionPaymentToPaid(row.id, paymentId);
+    const updated = await query(
+      `UPDATE transactions SET updated_at = NOW()
+       WHERE id = $1 AND razorpay_payment_id = $2
+       RETURNING id, user_id, plan_id, subscription_id, amount_minor_units, currency,
+         status, razorpay_order_id, razorpay_payment_id, paid_at,
+         welcome_email_sent_at, subscription_activation_status, plan_snapshot,
+         description, metadata, created_at, updated_at`,
+      [row.id, paymentId]
     );
-
-    if (!transaction) {
-      transaction = await Transaction.findOne(query);
-      if (
-        !transaction ||
-        transaction.razorpayPaymentId !== paymentId ||
-        transaction.status !== "paid"
-      ) {
-        throw new ApiError("Payment state changed; retry verification", 409);
-      }
-    }
+    row = updated.rows[0];
   }
-
-  const result = await completeFulfillment(transaction._id);
-  return { ...result, transaction: await Transaction.findById(transaction._id) };
+  if (!row) throw new ApiError("Payment state changed; retry verification", 409);
+  let subscription;
+  let didFulfill = false;
+  if (row.subscription_id) {
+    subscription = await Subscription.findById(row.subscription_id);
+    if (!subscription) throw new ApiError("Payment entitlement link is inconsistent", 409);
+  } else {
+    let plan = row.plan_snapshot;
+    if (typeof plan === "string") plan = JSON.parse(plan);
+    if (!plan?.displayName) plan = await Plan.findById(row.plan_id).lean();
+    if (!plan) throw new ApiError("Purchase plan data is unavailable for recovery", 409);
+    subscription = await activatePurchasedSubscription({
+      userId: row.user_id,
+      plan: { ...plan, _id: row.plan_id },
+      paymentId,
+    });
+    await recordSubscriptionActivation(row.id, "activated", subscription._id.toString());
+    didFulfill = true;
+    row.subscription_id = subscription._id.toString();
+    row.subscription_activation_status = "activated";
+  }
+  const transaction = {
+    _id: row.id, id: row.id, userId: row.user_id, planId: row.plan_id,
+    subscriptionId: row.subscription_id, amount: Number(row.amount_minor_units),
+    currency: row.currency, status: row.status, razorpayOrderId: row.razorpay_order_id,
+    razorpayPaymentId: row.razorpay_payment_id, paidAt: row.paid_at,
+    welcomeEmailSentAt: row.welcome_email_sent_at, planSnapshot: row.plan_snapshot,
+    fulfillmentStatus: row.subscription_activation_status === "activated" ? "complete" : "pending",
+  };
+  return { transaction, subscription, didFulfill };
 };
 
 const completeFulfillment = async (transactionId) =>
